@@ -1,36 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { marked } from 'marked';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import docsData from '../generated/docs.json';
+import { renderMarkdown } from '../lib/markdown';
 
 type DocPage = (typeof docsData.pages)[number];
 type DocGroup = (typeof docsData.groups)[number];
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/`/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-const renderer = new marked.Renderer();
-renderer.heading = function ({ tokens, depth, text }) {
-  const inner = this.parser.parseInline(tokens);
-  const plain = text.replace(/`/g, '');
-  return `<h${depth} id="${slugify(plain)}">${inner}</h${depth}>\n`;
-};
-renderer.link = function ({ href, title, tokens }) {
-  const inner = this.parser.parseInline(tokens);
-  const external = /^https?:/i.test(href ?? '');
-  const titleAttr = title ? ` title="${title}"` : '';
-  const ext = external ? ' target="_blank" rel="noreferrer noopener"' : '';
-  return `<a href="${href ?? '#'}"${titleAttr}${ext}>${inner}</a>`;
-};
-
-function renderMarkdown(markdown: string): string {
-  return marked.parse(markdown, { renderer, gfm: true, async: false });
-}
 
 function Chevron({ open }: { open: boolean }) {
   return (
@@ -81,7 +55,7 @@ function DocsTree({ groups, pages, activeSlug, needle, closed, onToggleGroup, on
               type="button"
               className="docs-group-toggle"
               aria-expanded={open}
-              aria-controls={listId}
+              aria-controls={open ? listId : undefined}
               onClick={() => onToggleGroup(group.key, open)}
             >
               <span>{group.title}</span>
@@ -128,18 +102,42 @@ function DocsTree({ groups, pages, activeSlug, needle, closed, onToggleGroup, on
 
 export default function DocsPage() {
   const { slug } = useParams();
+  const location = useLocation();
   const pages = docsData.pages as DocPage[];
   const groups = docsData.groups as DocGroup[];
   const page = slug ? pages.find((entry) => entry.slug === slug) : pages[0];
   const [query, setQuery] = useState('');
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const [treeOpen, setTreeOpen] = useState(false);
+  const treeToggleRef = useRef<HTMLButtonElement>(null);
 
   const html = useMemo(() => (page ? renderMarkdown(page.body) : ''), [page]);
 
   useEffect(() => {
     document.title = page ? `${page.title} · Sidetone Themes` : 'Page not found · Sidetone Themes';
   }, [page]);
+
+  useEffect(() => {
+    if (!page) return;
+    const hash = decodeURIComponent(location.hash.slice(1));
+    const target = hash ? document.getElementById(hash) : null;
+    if (target) {
+      target.scrollIntoView();
+      return;
+    }
+    window.scrollTo(0, 0);
+  }, [page, location.hash]);
+
+  useEffect(() => {
+    if (!treeOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setTreeOpen(false);
+      treeToggleRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [treeOpen]);
 
   const needle = query.trim().toLowerCase();
   const onToggleGroup = (key: string, isOpen: boolean) =>
@@ -193,10 +191,11 @@ export default function DocsPage() {
       <div className="docs-content">
         <div className="docs-mobile-bar">
           <button
+            ref={treeToggleRef}
             type="button"
             className="docs-toggle"
             aria-expanded={treeOpen}
-            aria-controls="docs-mobile-tree"
+            aria-controls={treeOpen ? 'docs-mobile-tree' : undefined}
             onClick={() => setTreeOpen((value) => !value)}
           >
             <span>
@@ -235,13 +234,15 @@ export default function DocsPage() {
         </div>
 
         <article className="docs-article">
-          <p className="breadcrumb" aria-label="Breadcrumb">
+          <nav className="breadcrumb" aria-label="Breadcrumb">
             <Link to="/docs">Docs</Link>
             <span aria-hidden="true"> / </span>
             <span>{page.groupTitle}</span>
             <span aria-hidden="true"> / </span>
-            <span className="breadcrumb-current">{page.title}</span>
-          </p>
+            <span className="breadcrumb-current" aria-current="page">
+              {page.title}
+            </span>
+          </nav>
           <h1>{page.introTitle}</h1>
           <p className="lede">{page.lede}</p>
           <hr className="rule" />

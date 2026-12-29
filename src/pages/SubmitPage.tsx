@@ -8,6 +8,7 @@ import {
   parseThemeFile,
   type ThemeDocument,
 } from '../lib/themeFile';
+import { isThemeFileName, validateSubmitFields, type FieldErrors } from '../lib/submitValidation';
 import { submitTheme } from '../lib/submitTheme';
 
 type PickedFile = {
@@ -15,13 +16,6 @@ type PickedFile = {
   size: number;
   text: string;
   document: ThemeDocument;
-};
-
-type FieldErrors = {
-  name?: string;
-  maker?: string;
-  description?: string;
-  file?: string;
 };
 
 export default function SubmitPage() {
@@ -37,10 +31,19 @@ export default function SubmitPage() {
   const [submitError, setSubmitError] = useState('');
   const [done, setDone] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const makerRef = useRef<HTMLInputElement>(null);
+  const descriptionRef = useRef<HTMLInputElement>(null);
+  const dropzoneButtonRef = useRef<HTMLButtonElement>(null);
+  const thanksHeadingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    document.title = 'Submit a theme · Sidetone Themes';
-  }, []);
+    document.title = done ? 'Thanks · Sidetone Themes' : 'Submit a theme · Sidetone Themes';
+  }, [done]);
+
+  useEffect(() => {
+    if (done) thanksHeadingRef.current?.focus();
+  }, [done]);
 
   const clearFieldError = (field: keyof FieldErrors) => {
     setFieldErrors((current) => {
@@ -69,6 +72,10 @@ export default function SubmitPage() {
     resetErrors();
     setFile(null);
     if (!picked) return;
+    if (!isThemeFileName(picked.name)) {
+      setFileErrors(['Choose a .sbtheme file. Files must end with .sbtheme.']);
+      return;
+    }
     if (picked.size > MAX_THEME_FILE_BYTES) {
       setFileErrors(['The file is larger than 64 KB. Sidetone theme files must stay under 64 KB.']);
       return;
@@ -98,25 +105,26 @@ export default function SubmitPage() {
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     resetErrors();
-    const nextErrors: FieldErrors = {};
-    const name = themeName.trim();
-    if (!name) nextErrors.name = 'Add a theme name.';
-    else if (name.length > MAX_NAME_LENGTH) nextErrors.name = `Use at most ${MAX_NAME_LENGTH} characters.`;
-    const by = maker.trim();
-    if (!by) nextErrors.maker = 'Add the name of the maker.';
-    else if (by.length > MAX_NAME_LENGTH) nextErrors.maker = `Use at most ${MAX_NAME_LENGTH} characters.`;
-    if (description.trim().length > MAX_DESCRIPTION_LENGTH) {
-      nextErrors.description = `Keep the description under ${MAX_DESCRIPTION_LENGTH} characters.`;
-    }
-    if (!file) nextErrors.file = 'Choose a .sbtheme file to submit.';
+    const nextErrors = validateSubmitFields({
+      themeName,
+      maker,
+      description,
+      hasFile: file !== null,
+    });
     setFieldErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0 || !file) return;
+    if (Object.keys(nextErrors).length > 0 || !file) {
+      if (nextErrors.name) nameRef.current?.focus();
+      else if (nextErrors.maker) makerRef.current?.focus();
+      else if (nextErrors.description) descriptionRef.current?.focus();
+      else if (nextErrors.file) dropzoneButtonRef.current?.focus();
+      return;
+    }
 
     setSubmitting(true);
     try {
       await submitTheme({
-        themeName: name,
-        maker: by,
+        themeName: themeName.trim(),
+        maker: maker.trim(),
         ...(description.trim() ? { description: description.trim() } : {}),
         tags,
         fileName: file.name,
@@ -151,7 +159,9 @@ export default function SubmitPage() {
               />
             </svg>
           </span>
-          <h1>Thanks, it&apos;s in the queue</h1>
+          <h1 ref={thanksHeadingRef} tabIndex={-1}>
+            Thanks, it&apos;s in the queue
+          </h1>
           <p className="lede">
             A person will check your theme by hand. If it passes, it will show up in the gallery.
           </p>
@@ -162,6 +172,10 @@ export default function SubmitPage() {
       </div>
     );
   }
+
+  const fileDescribedBy =
+    [fieldErrors.file ? 'theme-file-error' : '', fileErrors.length ? 'file-errors' : ''].filter(Boolean).join(' ') ||
+    undefined;
 
   return (
     <div className="page submit-page">
@@ -177,6 +191,7 @@ export default function SubmitPage() {
         <div className="field">
           <label htmlFor="theme-name">Theme name</label>
           <input
+            ref={nameRef}
             id="theme-name"
             className="input"
             type="text"
@@ -200,6 +215,7 @@ export default function SubmitPage() {
         <div className="field">
           <label htmlFor="theme-maker">Made by</label>
           <input
+            ref={makerRef}
             id="theme-maker"
             className="input"
             type="text"
@@ -225,6 +241,7 @@ export default function SubmitPage() {
             One line about it <span className="optional">(optional)</span>
           </label>
           <input
+            ref={descriptionRef}
             id="theme-description"
             className="input"
             type="text"
@@ -266,6 +283,11 @@ export default function SubmitPage() {
               );
             })}
           </div>
+          {tags.length >= MAX_SUBMIT_TAGS && (
+            <p className="tag-hint" role="status">
+              You picked {MAX_SUBMIT_TAGS} tags. Remove one to pick another.
+            </p>
+          )}
         </fieldset>
 
         <div className="field">
@@ -273,14 +295,13 @@ export default function SubmitPage() {
             Theme file
           </span>
           <div
-            className={`dropzone${dragging ? ' dragging' : ''}${fileErrors.length ? ' has-error' : ''}`}
+            className={`dropzone${dragging ? ' dragging' : ''}${fileErrors.length || fieldErrors.file ? ' has-error' : ''}`}
             onDragOver={(event) => {
               event.preventDefault();
               setDragging(true);
             }}
             onDragLeave={() => setDragging(false)}
             onDrop={onDrop}
-            aria-describedby={fileErrors.length ? 'file-errors' : undefined}
           >
             <input
               ref={inputRef}
@@ -289,14 +310,21 @@ export default function SubmitPage() {
               type="file"
               accept=".sbtheme,application/json"
               aria-labelledby="theme-file-label"
-              aria-describedby={fileErrors.length ? 'file-errors' : undefined}
+              aria-describedby={fileDescribedBy}
               tabIndex={-1}
               onChange={(event) => {
                 void handleFile(event.target.files?.[0]);
                 event.target.value = '';
               }}
             />
-            <button type="button" className="dropzone-button" onClick={() => inputRef.current?.click()}>
+            <button
+              ref={dropzoneButtonRef}
+              type="button"
+              className="dropzone-button"
+              aria-describedby={fileDescribedBy}
+              aria-invalid={fileErrors.length || fieldErrors.file ? true : undefined}
+              onClick={() => inputRef.current?.click()}
+            >
               <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false">
                 <path
                   d="M12 16V5m0 0L7.5 9.5M12 5l4.5 4.5M5 16.5v1.5A1.5 1.5 0 0 0 6.5 19.5h11a1.5 1.5 0 0 0 1.5-1.5v-1.5"
@@ -312,14 +340,18 @@ export default function SubmitPage() {
             </button>
           </div>
           {file && (
-            <p className="file-picked">
+            <p className="file-picked" role="status">
               <span className="file-ok" aria-hidden="true">
                 ✓
               </span>{' '}
               {file.name} is ready ({Math.max(1, Math.round(file.size / 1024))} KB)
             </p>
           )}
-          {fieldErrors.file && <p className="field-error">{fieldErrors.file}</p>}
+          {fieldErrors.file && (
+            <p className="field-error" id="theme-file-error" role="alert">
+              {fieldErrors.file}
+            </p>
+          )}
           {fileErrors.length > 0 && (
             <ul className="file-errors" id="file-errors" role="alert">
               {fileErrors.map((message) => (

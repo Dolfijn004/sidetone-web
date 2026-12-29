@@ -60,6 +60,11 @@ export default function GalleryPage() {
             </button>
           ))}
         </div>
+        <p className="sr-only" role="status">
+          {results.length === 0
+            ? 'No themes found.'
+            : `${results.length} theme${results.length === 1 ? '' : 's'} shown.`}
+        </p>
       </section>
 
       {results.length > 0 ? (

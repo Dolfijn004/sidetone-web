@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Link, Route, Routes } from 'react-router-dom';
 import TopBar from './components/TopBar';
 import GalleryPage from './pages/GalleryPage';
 import SubmitPage from './pages/SubmitPage';
@@ -8,8 +8,11 @@ import NotFoundPage from './pages/NotFoundPage';
 export default function App() {
   return (
     <div className="app">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
       <TopBar />
-      <main id="main">
+      <main id="main" tabIndex={-1}>
         <Routes>
           <Route path="/" element={<GalleryPage />} />
           <Route path="/submit" element={<SubmitPage />} />
@@ -21,7 +24,7 @@ export default function App() {
       <footer className="footer">
         <p>
           Sidetone Themes. Theme files import into the Sidetone app. The theme format is documented in{' '}
-          <a href="/docs/for-ai-agents">AGENTS.md</a> and the docs.
+          <Link to="/docs/for-ai-agents">AGENTS.md</Link> and the docs.
         </p>
       </footer>
     </div>

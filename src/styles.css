@@ -83,6 +83,28 @@ main {
   flex: 1;
 }
 
+main:focus {
+  outline: none;
+}
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 100;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.skip-link:focus {
+  top: 12px;
+  text-decoration: none;
+}
+
 /* Top bar */
 .topbar {
   position: sticky;
@@ -250,7 +272,7 @@ main {
 }
 
 .btn-primary:hover {
-  background: #7d5cf5;
+  background: #6340dd;
 }
 
 .btn-primary:disabled {
@@ -640,6 +662,11 @@ main {
 .tag-field .chips {
   justify-content: flex-start;
   margin-top: 0;
+}
+
+.tag-hint {
+  color: var(--muted);
+  font-size: 14px;
 }
 
 .dropzone {
@@ -1105,10 +1132,6 @@ main {
     display: flex;
   }
 
-  .topbar {
-    position: sticky;
-  }
-
   .docs-layout {
     display: block;
     min-height: 0;
@@ -1207,8 +1230,52 @@ main {
     width: 100%;
   }
 
-  .docs-mobile-bar,
-  .docs-sidebar:not(.open) {
+  .docs-mobile-bar {
     top: 64px;
+  }
+}
+
+/* Touch targets and motion */
+@media (max-width: 900px), (pointer: coarse) {
+  .btn,
+  .chip,
+  .mobile-link,
+  .docs-link,
+  .docs-group-toggle,
+  .docs-sublink {
+    min-height: 44px;
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .mobile-link,
+  .docs-link,
+  .docs-sublink {
+    display: flex;
+    align-items: center;
+  }
+
+  .docs-sublink {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .menu-button {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

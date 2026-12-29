@@ -11,7 +11,8 @@
     "generate:docs": "node scripts/generate-docs.mjs",
     "prebuild": "node scripts/prepare.mjs",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "marked": "^15.0.7",
