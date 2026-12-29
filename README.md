@@ -10,7 +10,7 @@ npm install
 npm run dev       # local dev server at http://localhost:5173
 npm run build     # type check and static build into dist/
 npm run preview   # serve the built site locally
-npm test          # automated tests for theme files, docs and form validation
+npm test          # automated tests for theme files, docs, form checks and the upload endpoint
 ```
 
 The site is a static React and Vite build. It deploys on Vercel as-is:
@@ -20,7 +20,7 @@ served directly.
 ## Pages
 
 - `/` gallery: browse and download themes, search and filter by tag.
-- `/submit` submit form: checks a `.sbtheme` file in the browser, then calls the submit stub and shows the thanks state. Nothing is sent yet.
+- `/submit` submit form: checks a `.sbtheme` file in the browser, then posts it to `/api/submit`, which stores it privately in Vercel Blob.
 - `/docs` and `/docs/<slug>`: docs built from the Markdown files in `content/`.
 - `*`: a 404 page with a link back to the gallery.
 
@@ -72,14 +72,53 @@ npm run generate:docs      # rebuild src/generated/docs.json from content/
   pipes inside code spans in table cells, and renders body `###` headings as
   `h2` so each page has a clean heading order under its `h1`.
 
-## Submission is a stub
+## Theme submissions
 
-There is no upload endpoint, storage, database or secret yet.
-`src/lib/submitTheme.ts` holds the typed `submitTheme` function. Its current
-body is a stub with a `TODO`: it logs the theme to the browser console only
-and stores nothing. The form validates the file and shows the thanks state,
-but nothing is sent. Replace the stub body with a real request when the
-upload endpoint exists. Do not write uploads into `public/`.
+`/submit` sends the form and the `.sbtheme` file to the serverless function
+`api/submit.ts` on Vercel. The function lives in the root `api/` folder and
+uses the `@vercel/blob` SDK. The form shows the thanks state only after the
+server answers `{ "ok": true }`.
+
+How the endpoint works:
+
+- Only `POST` is accepted. Other methods get `405` with `Allow: POST`.
+- The request must be `multipart/form-data`. Other types get `415`.
+- The body is capped at 128 KB before it is parsed and while it is read
+  (`413`). The file itself must stay under 64 KB (`413`).
+- The file must end in `.sbtheme` (`415`). It is checked with the same rules
+  as the browser: valid JSON, `format: "sidetone-theme"`, version 1 or 2,
+  the 16 required core colour tokens, only the 71 known colour tokens, valid
+  colour values, plain-text name and description, and the shapes of
+  `accentFrom`, `id` and `snippets` (`400`).
+- The form fields get the same checks as the browser: theme name and maker
+  are required plain text of at most 60 characters, the description is plain
+  text of at most 200 characters, and tags must come from the allowed list
+  with at most 3 tags (`400`).
+- A valid submission is stored privately in Vercel Blob under
+  `submissions/<random-id>/theme.sbtheme` and
+  `submissions/<random-id>/meta.json`. The id is 32 random hex characters,
+  never the theme name. `meta.json` holds the fields, the upload time and
+  `"status": "pending"`. Every blob uses `access: 'private'` and
+  `addRandomSuffix: false`. There is no upload list or read endpoint.
+- Approved themes still go into the gallery by hand through
+  `src/data/themes.ts`.
+- If the store fails, the endpoint returns `502` with a generic message. If
+  `BLOB_READ_WRITE_TOKEN` is missing, a valid submission gets `503` and
+  nothing is stored.
+
+Environment variables:
+
+- `BLOB_READ_WRITE_TOKEN`: the Vercel Blob read/write token. The endpoint
+  reads it from `process.env.BLOB_READ_WRITE_TOKEN`. Set it in Vercel for
+  development, preview and production. Never commit a token.
+- `BLOB_STORE_ID`: set by the Vercel Blob store connection. The SDK uses it
+  with Vercel's own runtime credentials when available.
+- `BLOB_WEBHOOK_PUBLIC_KEY`: used by Vercel for Blob webhook checks.
+
+Local dev without a token does not upload. `npm run dev` (plain Vite) does
+not serve `/api/submit`, and the function returns `503` when it runs without
+`BLOB_READ_WRITE_TOKEN`. In both cases the form shows a readable error and
+never shows the thanks state.
 
 The browser checks the structure and colour rules the Sidetone importer
 enforces: JSON, `format: "sidetone-theme"`, version 1 or 2, the 16 required
@@ -102,5 +141,8 @@ itself when the theme is imported.
   keep every cell; raw HTML is escaped; headings are in order with unique
   ids; docs links are valid.
 - `tests/submit-validation.test.ts`: form field errors, the `.sbtheme`
-  extension check and the 64 KB limit. The 3-tag limit is enforced in
-  `SubmitPage.tsx` and was checked in the browser.
+  extension check and the 64 KB limit. The 3-tag limit is checked in the
+  shared validator and enforced in `SubmitPage.tsx`.
+- `tests/submit-server.test.ts`: the `/api/submit` endpoint with a fake blob
+  writer: private paths under a random id, pending meta, method, type, size,
+  field, file, token and storage-error responses.

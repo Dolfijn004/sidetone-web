@@ -181,6 +181,11 @@ function isThemeId(value: unknown): value is string {
   return value.length <= MAX_THEME_ID_LENGTH && USER_THEME_ID_RE.test(value);
 }
 
+/** True when the text is one line of plain text without markup or URLs. */
+export function isPlainText(value: string): boolean {
+  return !/[\u0000-\u001f\u007f]/.test(value) && !MARKUP_RE.test(value) && !URL_LIKE_TEXT_RE.test(value);
+}
+
 function pushPlainTextError(errors: string[], field: 'name' | 'description', value: unknown): void {
   if (typeof value !== 'string') {
     errors.push(`"${field}" must be text.`);

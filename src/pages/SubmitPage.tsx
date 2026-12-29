@@ -1,13 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MAX_SUBMIT_TAGS, SUBMIT_TAGS, type ThemeTag } from '../data/themes';
-import {
-  MAX_DESCRIPTION_LENGTH,
-  MAX_NAME_LENGTH,
-  MAX_THEME_FILE_BYTES,
-  parseThemeFile,
-  type ThemeDocument,
-} from '../lib/themeFile';
+import { MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, MAX_THEME_FILE_BYTES, parseThemeFile } from '../lib/themeFile';
 import { isThemeFileName, validateSubmitFields, type FieldErrors } from '../lib/submitValidation';
 import { submitTheme } from '../lib/submitTheme';
 
@@ -15,7 +9,6 @@ type PickedFile = {
   name: string;
   size: number;
   text: string;
-  document: ThemeDocument;
 };
 
 export default function SubmitPage() {
@@ -61,6 +54,7 @@ export default function SubmitPage() {
   };
 
   const toggleTag = (tag: ThemeTag) => {
+    clearFieldError('tags');
     setTags((current) => {
       if (current.includes(tag)) return current.filter((entry) => entry !== tag);
       if (current.length >= MAX_SUBMIT_TAGS) return current;
@@ -92,7 +86,7 @@ export default function SubmitPage() {
       setFileErrors(result.errors);
       return;
     }
-    setFile({ name: picked.name, size: picked.size, text, document: result.document });
+    setFile({ name: picked.name, size: picked.size, text });
   };
 
   const onDrop = (event: React.DragEvent<HTMLDivElement>) => {
@@ -110,12 +104,14 @@ export default function SubmitPage() {
       maker,
       description,
       hasFile: file !== null,
+      tags,
     });
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0 || !file) {
       if (nextErrors.name) nameRef.current?.focus();
       else if (nextErrors.maker) makerRef.current?.focus();
       else if (nextErrors.description) descriptionRef.current?.focus();
+      else if (nextErrors.tags) dropzoneButtonRef.current?.focus();
       else if (nextErrors.file) dropzoneButtonRef.current?.focus();
       return;
     }
@@ -128,7 +124,6 @@ export default function SubmitPage() {
         ...(description.trim() ? { description: description.trim() } : {}),
         tags,
         fileName: file.name,
-        document: file.document,
         rawText: file.text,
       });
       setDone(true);
@@ -286,6 +281,11 @@ export default function SubmitPage() {
           {tags.length >= MAX_SUBMIT_TAGS && (
             <p className="tag-hint" role="status">
               You picked {MAX_SUBMIT_TAGS} tags. Remove one to pick another.
+            </p>
+          )}
+          {fieldErrors.tags && (
+            <p className="field-error" id="theme-tags-error">
+              {fieldErrors.tags}
             </p>
           )}
         </fieldset>
