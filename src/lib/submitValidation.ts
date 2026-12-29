@@ -1,10 +1,10 @@
-import { MAX_SUBMIT_TAGS, SUBMIT_TAGS } from '../data/themes';
+import { MAX_SUBMIT_TAGS, SUBMIT_TAGS } from '../data/themes.js';
 import {
   MAX_DESCRIPTION_LENGTH,
   MAX_NAME_LENGTH,
   THEME_FILE_EXTENSION,
   isPlainText,
-} from './themeFile';
+} from './themeFile.js';
 
 export type FieldErrors = {
   name?: string;

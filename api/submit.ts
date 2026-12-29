@@ -1,7 +1,7 @@
 import { del, put } from '@vercel/blob';
-import { MAX_THEME_FILE_BYTES, isPlainText, parseThemeFile } from '../src/lib/themeFile';
-import { isThemeFileName, validateSubmitFields } from '../src/lib/submitValidation';
-import type { ThemeTag } from '../src/data/themes';
+import { MAX_THEME_FILE_BYTES, isPlainText, parseThemeFile } from '../src/lib/themeFile.js';
+import { isThemeFileName, validateSubmitFields } from '../src/lib/submitValidation.js';
+import type { ThemeTag } from '../src/data/themes.js';
 
 /** Largest request body the endpoint reads, including form overhead. */
 export const MAX_REQUEST_BYTES = 128 * 1024;
