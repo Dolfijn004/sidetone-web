@@ -5,6 +5,7 @@
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/generate-docs.mjs",
     "dev": "vite",
     "sync-upstream": "node scripts/sync-upstream.mjs",
     "generate:themes": "tsx scripts/generate-builtin-themes.ts",

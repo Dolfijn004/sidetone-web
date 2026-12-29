@@ -21,7 +21,7 @@ served directly.
 
 - `/` gallery: browse and download themes, search and filter by tag.
 - `/submit` submit form: checks a `.sbtheme` file in the browser, then posts it to `/api/submit`, which stores it privately in Vercel Blob.
-- `/docs` and `/docs/<slug>`: docs built from the Markdown files in `content/`.
+- `/docs` and `/docs/<slug>`: the guide pages written for this site in `content/docs/`.
 - `*`: a 404 page with a link back to the gallery.
 
 The top bar and site icons use the official Sidetone logo from
@@ -51,23 +51,33 @@ The generated files and preview tokens come from the Sidetone source copy:
 ```bash
 npm run sync-upstream      # refresh content/ from Dolfijn004/Sidetone
 npm run generate:themes    # rebuild public/themes/*.sbtheme from content/sidetone/themes.ts
-npm run generate:docs      # rebuild src/generated/docs.json from content/
+npm run generate:docs      # rebuild src/generated/docs.json from content/docs/
 ```
 
-`npm run build` regenerates the docs and copies `content/AGENTS.md` to
-`public/AGENTS.md` first, so the docs always match the files in `content/`.
+`npm run build` rebuilds `src/generated/docs.json` from `content/docs/` and
+copies `content/AGENTS.md` to `public/AGENTS.md` first. It never writes to the
+docs Markdown pages.
 
 ## Docs content
 
-- `content/THEMING.md` is copied from `Dolfijn004/Sidetone` (`THEMING.md`).
-- `content/AGENTS.md` is the guide for AI agents. The Sidetone repository does
-  not have an `AGENTS.md` yet (checked on `main`, all branches and pull
-  requests on 29 December 2026; the branch `agents-md-for-theme-makers` did
-  not exist), so this copy lives here until one is added upstream.
-  `npm run sync-upstream` will replace it when upstream has one.
-- `scripts/generate-docs.mjs` splits the files on `##` headings into pages,
-  groups them under "Getting started", "Theme format" and "Sharing", and
-  builds the sidebar tree from the headings.
+- The docs are written for this site, not copied from the Sidetone repository.
+  The source pages live in `content/docs/*.md`. Each page starts with a `#`
+  title and an explicit `<!-- lede: ... -->` summary. The body starts with
+  real content, so a lede never repeats the first paragraph and is never cut
+  off with an ellipsis.
+- `scripts/generate-docs.mjs` reads those pages, groups them under "Getting
+  started", "Theme format" and "Sharing", and writes
+  `src/generated/docs.json`. It only builds that JSON file and does not
+  overwrite the Markdown pages.
+- `content/docs/using-an-ai-agent.md` is the guide page for people who let an AI
+  agent make a theme. It is built from `content/AGENTS.md`.
+- `content/THEMING.md` is a reference copy from `Dolfijn004/Sidetone`
+  (`THEMING.md`). `content/AGENTS.md` is the guide for AI agents, served at
+  `/AGENTS.md`. The Sidetone repository does not have an `AGENTS.md` yet
+  (checked on `main`, all branches and pull requests on 29 December 2026; the
+  branch `agents-md-for-theme-makers` did not exist), so this copy lives here
+  until one is added upstream. `npm run sync-upstream` refreshes both reference
+  files and leaves `content/docs/` alone.
 - `src/lib/markdown.ts` renders the Markdown. It escapes raw HTML, keeps
   pipes inside code spans in table cells, and renders body `###` headings as
   `h2` so each page has a clean heading order under its `h1`.
@@ -137,9 +147,13 @@ itself when the theme is imported.
 - `tests/theme-files.test.ts`: the 12 built-in `.sbtheme` files are valid
   version 2 files with all 71 tokens and match `src/data/themes.ts` and
   `content/sidetone/themes.ts`; validator rules match the importer.
-- `tests/docs.test.ts`: docs generation makes 22 pages in 3 groups; tables
-  keep every cell; raw HTML is escaped; headings are in order with unique
-  ids; docs links are valid.
+- `tests/docs.test.ts`: docs generation makes 7 pages in 3 groups and leaves
+  the Markdown pages unchanged; every token name in the docs exists in the
+  real theme data and all 71 colour tokens are covered; the 13 CSS selectors,
+  26 safe properties and limits match; no page has a cut-off lede or a lede
+  that repeats its first paragraph; no page has internal history, step
+  numbers or source paths; tables keep every cell; raw HTML is escaped;
+  headings are in order with unique ids; docs links are valid.
 - `tests/submit-validation.test.ts`: form field errors, the `.sbtheme`
   extension check and the 64 KB limit. The 3-tag limit is checked in the
   shared validator and enforced in `SubmitPage.tsx`.

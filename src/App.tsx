@@ -23,8 +23,9 @@ export default function App() {
       </main>
       <footer className="footer">
         <p>
-          Sidetone Themes. Theme files import into the Sidetone app. The theme format is documented in{' '}
-          <Link to="/docs/for-ai-agents">AGENTS.md</Link> and the docs.
+          Sidetone Themes. Theme files import into the Sidetone app. Read the{' '}
+          <Link to="/docs/getting-started">docs</Link>, including the{' '}
+          <Link to="/docs/using-an-ai-agent">guide for AI agents</Link>.
         </p>
       </footer>
     </div>

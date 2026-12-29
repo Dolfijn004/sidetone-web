@@ -1,0 +1,40 @@
+# Sharing your theme
+
+<!-- lede: How to send a finished theme to Sidetone Themes, and what happens after you submit it. -->
+
+## Before you share
+
+1. Save your file as `<name>.sbtheme` with a short, plain file name.
+2. Import it into Sidetone and try it in the Themes panel and on the deck page.
+3. Check it in a portrait and a landscape window.
+4. Make sure the colours are easy to read. See [Contrast and readability](/docs/contrast).
+
+## Submit your theme
+
+Open the [submit page](/submit) on this site and fill in the form:
+
+| Field | Rule |
+| --- | --- |
+| Theme name | Required, plain text, at most 60 characters. |
+| Maker | Required, plain text, at most 60 characters. The name shown as the maker. |
+| Description | Optional, plain text, at most 200 characters. |
+| Tags | At most 3 from the list: Dark, Light, Colourful, Calm, Minimal, High contrast, Retro. |
+| Theme file | One `.sbtheme` file, at most 64 KB. |
+
+Plain text means one line with no markup, links or control characters.
+
+The form checks your fields and file before it sends them. The site checks them again on the server:
+
+- The file ends in `.sbtheme` and is at most 64 KB.
+- The file is valid JSON with `format: "sidetone-theme"` and version 1 or 2.
+- All 16 core tokens are present, and every token is one of the 71 known colour tokens with a valid colour value.
+- The theme name and description are plain text and fit the length limits.
+- The tags come from the allowed list and there are at most 3.
+
+If something is wrong, the form shows the error and nothing is sent. The thanks message appears only after the server has stored your submission.
+
+## What happens next
+
+Your file and form details are stored privately. The submission gets a random id and the status `pending`. There is no public list of submissions and no public read link.
+
+Every theme is checked by hand before it appears in the gallery. Approved themes are added to the gallery by hand; nothing is published automatically.

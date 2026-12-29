@@ -1,5 +1,6 @@
-// Turn content/THEMING.md and content/AGENTS.md into docs pages with a tree
-// built from their headings. Output: src/generated/docs.json.
+// Build src/generated/docs.json from the docs pages written for this site in
+// content/docs/. The Markdown pages are the source of truth; this script only
+// reads them and never writes to content/docs/.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,47 +11,21 @@ const GROUPS = [
   {
     key: 'getting-started',
     title: 'Getting started',
-    source: 'THEMING.md',
-    sections: [
-      { name: '__intro__', slug: 'overview', title: 'Overview' },
-      { name: 'Safe mode' },
-      { name: 'Fixed token rule' },
-      { name: 'Default tokens' },
-      { name: 'Built-in themes' },
-      { name: 'Custom themes in the app' },
-    ],
+    pages: ['getting-started', 'colour-tokens', 'contrast', 'using-an-ai-agent'],
   },
   {
     key: 'theme-format',
     title: 'Theme format',
-    source: 'THEMING.md',
-    sections: [
-      { name: 'Theme file format version 1 (`.sbtheme`)' },
-      { name: 'Theme file format version 2 (folder themes, Step 12)' },
-      { name: 'Complete theme files (Step 18)' },
-      { name: 'Accent picker and accent copies' },
-      { name: 'Own pad and collection colours (Step 13)' },
-      { name: 'Custom CSS (Steps 11 and 20)' },
-      { name: 'Theme editor' },
-      { name: 'Importing, exporting and deleting themes' },
-      { name: 'Themes page and two fixed tabs (Steps 10, 15 and 16)' },
-      { name: 'Themes in profiles and automatic backups' },
-    ],
+    pages: ['theme-format', 'styles-and-snippets'],
   },
   {
     key: 'sharing',
     title: 'Sharing',
-    source: 'AGENTS.md',
-    sections: [
-      { name: '__intro__', slug: 'for-ai-agents', title: 'Guide for AI agents' },
-      { name: 'What a theme is' },
-      { name: 'Rules the importer checks' },
-      { name: 'Build a theme that is easy to read' },
-      { name: 'Custom CSS in version 2 files' },
-      { name: 'Before you send the theme in' },
-    ],
+    pages: ['sharing'],
   },
 ];
+
+const LEDE_RE = /^<!--\s*lede:\s*(.*?)\s*-->$/;
 
 function slugify(text) {
   return text
@@ -60,77 +35,28 @@ function slugify(text) {
     .replace(/^-+|-+$/g, '');
 }
 
-function cleanHeading(text) {
-  return text
-    .replace(/\s*\((?:[^)]*Step[^)]*)\)\s*$/i, '')
-    .trim();
-}
-
-// Split one Markdown document into an intro (h1 preamble) and h2 sections.
-function parseMarkdown(markdown) {
+function parsePage(markdown, file) {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const titleLine = lines.find((line) => line.startsWith('# ')) ?? '# Docs';
-  const docTitle = titleLine.slice(2).trim();
-  const intro = [];
-  const sections = [];
-  let current = null;
+  const titleIndex = lines.findIndex((line) => line.startsWith('# '));
+  if (titleIndex === -1) throw new Error(`Missing "# Title" heading in content/docs/${file}`);
+  const title = lines[titleIndex].slice(2).trim();
+  const ledeIndex = lines.findIndex((line) => LEDE_RE.test(line));
+  if (ledeIndex === -1) throw new Error(`Missing "<!-- lede: ... -->" summary in content/docs/${file}`);
+  const lede = (lines[ledeIndex].match(LEDE_RE)?.[1] ?? '').trim();
+  if (!lede) throw new Error(`Empty lede in content/docs/${file}`);
+
+  const bodyLines = lines.filter((_, index) => index !== titleIndex && index !== ledeIndex);
+  const body = bodyLines.join('\n').trim();
+  const subsections = [];
   let inFence = false;
-  for (const line of lines) {
+  for (const line of bodyLines) {
     if (/^```/.test(line)) inFence = !inFence;
     if (!inFence && /^## /.test(line)) {
-      current = { heading: line.slice(3).trim(), lines: [] };
-      sections.push(current);
-      continue;
+      const heading = line.slice(3).trim();
+      subsections.push({ id: slugify(heading.replace(/`/g, '')), title: heading.replace(/`/g, '') });
     }
-    if (current) current.lines.push(line);
-    else if (line !== titleLine) intro.push(line);
   }
-  return { docTitle, intro: intro.join('\n').trim(), sections };
-}
-
-// Split a section body into an opening lede and h3 blocks.
-function parseBody(body) {
-  const lines = body.split('\n');
-  const lede = [];
-  const blocks = [];
-  let current = null;
-  let inFence = false;
-  for (const line of lines) {
-    if (/^```/.test(line)) inFence = !inFence;
-    if (!inFence && /^### /.test(line)) {
-      current = { heading: line.slice(4).trim(), lines: [] };
-      blocks.push(current);
-      continue;
-    }
-    if (current) current.lines.push(line);
-    else lede.push(line);
-  }
-  return { lede: lede.join('\n').trim(), blocks };
-}
-
-function makeLede(text) {
-  const lines = text.split('\n');
-  const start = lines.findIndex((line) => line.trim());
-  if (start === -1) return '';
-  const block = [];
-  for (let i = start; i < lines.length && lines[i].trim(); i += 1) block.push(lines[i]);
-  let joined = block
-    .join(' ')
-    .replace(/^\s*(?:[-*]|\d+\.)\s+/, '')
-    .replace(/\s(?:[-*]|\d+\.)\s+/g, ' ')
-    .replace(/[`*]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (/^```/.test(joined) || joined.startsWith('|') || joined.startsWith('#')) return '';
-  if (joined.length <= 220) return joined;
-  const cut = joined.slice(0, 200);
-  return `${cut.slice(0, cut.lastIndexOf(' ')).trimEnd()}…`;
-}
-
-const parsed = {};
-for (const source of ['THEMING.md', 'AGENTS.md']) {
-  const text = await readFile(join(root, 'content', source), 'utf8');
-  parsed[source] = parseMarkdown(text);
+  return { title, lede, body, subsections };
 }
 
 const groups = [];
@@ -138,41 +64,22 @@ const pages = [];
 const used = new Set();
 
 for (const group of GROUPS) {
-  const doc = parsed[group.source];
   const groupPages = [];
-  for (const wanted of group.sections) {
-    let title;
-    let body;
-    let slug;
-    if (wanted.name === '__intro__') {
-      title = wanted.title;
-      slug = wanted.slug;
-      body = doc.intro;
-    } else {
-      const section = doc.sections.find((entry) => entry.heading === wanted.name);
-      if (!section) {
-        throw new Error(`Missing heading "${wanted.name}" in ${group.source}. Update scripts/generate-docs.mjs.`);
-      }
-      title = cleanHeading(section.heading);
-      body = section.lines.join('\n').trim();
-      slug = slugify(title);
-    }
-    if (used.has(slug)) slug = `${group.key}-${slug}`;
+  for (const slug of group.pages) {
+    if (used.has(slug)) throw new Error(`Duplicate docs page slug "${slug}"`);
     used.add(slug);
-    const parsedBody = parseBody(body);
-    const introTitle = wanted.name === '__intro__' ? doc.docTitle : title;
+    const file = `${slug}.md`;
+    const text = await readFile(join(root, 'content/docs', file), 'utf8');
+    const parsed = parsePage(text, file);
     groupPages.push({
       slug,
       group: group.key,
       groupTitle: group.title,
-      title,
-      introTitle,
-      lede: makeLede(parsedBody.lede || body) || 'Reference page from the Sidetone theming guide.',
-      body,
-      subsections: parsedBody.blocks.map((block) => ({
-        id: slugify(block.heading),
-        title: cleanHeading(block.heading),
-      })),
+      title: parsed.title,
+      introTitle: parsed.title,
+      lede: parsed.lede,
+      body: parsed.body,
+      subsections: parsed.subsections,
     });
   }
   groups.push({
