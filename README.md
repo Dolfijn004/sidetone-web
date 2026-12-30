@@ -22,7 +22,7 @@ does not serve them.
 
 - `/` gallery: loads the approved themes at runtime from `GET /api/themes`, then browses, searches, filters and downloads them.
 - `/submit` submit form: needs GitHub sign-in. It checks a `.sbtheme` file in the browser, then posts it to `/api/submit`, which stores it privately in Vercel Blob.
-- `/account/submissions` account page: lists your own themes with their status and the reviewer's feedback, and lets you download your own file.
+- `/account/submissions` account page: lists your own themes in three tabs with counts (Pending, Approved and Needs changes), shows the reviewer's feedback, lets you download your own file, and lets you send a new version of a pending or rejected theme in place.
 - `/docs` and `/docs/<slug>`: the guide pages written for this site in `content/docs/`.
 - `*`: a 404 page with a link back to the gallery.
 
@@ -134,14 +134,17 @@ How the endpoint works:
 The site uses GitHub OAuth with its own small code in `api/auth/`. No other provider and no auth library are used.
 
 - `AUTH_BASE_URL` is required per environment (Production, Preview, Development). It is used for the OAuth `redirect_uri`, for the absolute redirect after sign-in, for the `returnTo` check, and for the same-origin checks on logout and submit. The request Host is never trusted. If `AUTH_BASE_URL` is missing or invalid, the auth routes (`/api/auth/login`, `/api/auth/callback`, `/api/auth/logout`, `/api/auth/me`) and submit return `503`. Only a localhost request (when `AUTH_BASE_URL` is not set) may fall back to its own origin for local development.
-- `GET /api/auth/login?returnTo=/submit` sets a short-lived signed cookie `st_oauth_state` (HttpOnly, SameSite=Lax, Path=/api/auth, 10 minutes; plus `Secure` only when `AUTH_BASE_URL` is `https://`) and redirects to GitHub. The cookie holds the random state, the safe `returnTo` path and the PKCE `code_verifier`, signed with `SESSION_SECRET`. The browser is sent to GitHub with `state`, `code_challenge` and `code_challenge_method=S256` (PKCE is always on). `returnTo` is checked with `new URL(returnTo, AUTH_BASE_URL)`: it must stay on the same origin and start with `/`. Backslashes, control characters and percent-encoded tricks (`/\evil.com`, `/%5cevil.com`, tabs, newlines) fall back to `/`.
+- `GET /api/auth/login?returnTo=/submit` sets a short-lived signed cookie `st_oauth_state` (HttpOnly, SameSite=Lax, Path=/api/auth, 10 minutes; plus `Secure` only when `AUTH_BASE_URL` is `https://`) and redirects to GitHub. The cookie holds the random state, the safe `returnTo` path and the PKCE `code_verifier`, signed with `SESSION_SECRET`. The browser is sent to GitHub with `state`, `code_challenge` and `code_challenge_method=S256` (PKCE is always on). `returnTo` is checked with `new URL(returnTo, AUTH_BASE_URL)`: it must stay on the same origin and start with `/`. Backslashes, control characters and percent-encoded tricks (`/\\evil.com`, `/%5cevil.com`, tabs, newlines) fall back to `/`.
 - `GET /api/auth/callback` checks the signed state cookie, swaps the code for a GitHub token with `code_verifier`, reads `id`, `login` and `avatar_url` from `GET https://api.github.com/user`, and discards the token. It sets the session cookie and redirects to `AUTH_BASE_URL` + `returnTo`. Bad or missing state and a missing code get `400`; a GitHub failure gets `502`; missing settings or `AUTH_BASE_URL` get `503`. The state cookie is cleared on every path, also on errors.
 - `st_session` holds base64url(JSON) + `.` + base64url(HMAC-SHA256) signed with `SESSION_SECRET`. Flags: `HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` (30 days). `Secure` is added only when `AUTH_BASE_URL` starts with `https://`. The payload has `v`, `uid` (GitHub numeric id as a string), `login`, `avatar`, `iat` and `exp`. The numeric id is the identity key; a login rename does not lose ownership.
 - `POST /api/auth/logout` clears the session cookie. It needs a valid `AUTH_BASE_URL` (`503` otherwise) and an `Origin` that matches it; a missing or foreign `Origin` gets `403`.
 - `GET /api/auth/me` returns `{ "user": { "id", "login", "avatar" } }` or `{ "user": null }`. It needs a usable `AUTH_BASE_URL` too and returns `503` when it is missing or invalid off localhost.
-- `GET /api/account/submissions` needs a valid session (`401` otherwise) and lists only the signed-in user's own submissions, newest first: `id`, `kind`, `themeName`, `status`, `uploadedAt`, `tags`, `fileName`, `fileSize`, `feedback` and `feedbackAt` when stored, `downloadUrl`, and `galleryUrl` only when approved. It never returns file bodies or another owner's records. The download button on the Submissions page checks `/api/auth/me` before it starts a download. When the session is gone the page shows "Session expired. Sign in again" instead of the raw `404` JSON.
+- `GET /api/account/submissions` needs a valid session (`401` otherwise) and lists only the signed-in user's own submissions, newest first: `id`, `kind`, `themeName`, `status`, `uploadedAt`, `tags`, `description` when stored, `fileName`, `fileSize`, `feedback` and `feedbackAt` when stored, `downloadUrl`, and `galleryUrl` only when approved. It never returns file bodies or another owner's records. The download button on the Submissions page checks `/api/auth/me` before it starts a download. When the session is gone the page shows "Session expired. Sign in again" instead of the raw `404` JSON.
+- `PUT /api/account/submissions/<id>` replaces an owned submission in place. It needs a valid session (`401`), a usable `AUTH_BASE_URL` (`503`), the same `Origin` (`403`), and a `multipart/form-data` body with the same fields and limits as `/api/submit`. The owner comes from the signed session; form fields such as `owner`, `status` and `maker` are ignored, and the stored `maker` stays as its existing snapshot. Another account, an unknown id and an old record without an owner all get `404`. A `pending` or `rejected` submission is allowed; an `approved` one gets `409`. The submission keeps its `id`, `uploadedAt`, `owner`, `kind`, `maker`, `feedback` and `feedbackAt`; the name, description, tags and file details are replaced, and the status goes back to `pending`. Replacing does not count against the pending or daily quota. After the body is parsed, the route reads the meta again and returns `409` if the submission was approved meanwhile or its feedback changed. The re-read and the write are not one atomic step, so a write that races after the re-read can still overwrite another change. The new file is stored under a new path first, then `meta.json` is written with the new `filePath`, and only then is the old file removed. A missing old file is not an error. If the meta write fails, the new file is removed and the old file and meta stay. There is no file cleanup across a crash, so the worst case is a private orphan file. The reply is `{ "ok": true, "submission": <account item> }`.
+- On the Submissions page, `Pending`, `Approved` and `Needs changes` are tabs with a count pill each. The API status for `Needs changes` stays `rejected`. The default tab is `Pending`, or the first non-empty tab in that order when `Pending` is empty. Pending and rejected cards have a `Send a new version` button that opens a prefilled form (name, description, tags and a new `.sbtheme` file picker). On success the card moves to `Pending` with a short notice, and the earlier feedback stays visible. Approved cards have no update button.
 - `GET /api/themes/<id>/file` returns approved files to anyone. A pending or rejected file is returned only when the session id matches `owner.id`. Everyone else (anonymous, another signed-in user, or an old submission without an owner) gets `404`, the same as an unknown id.
-- `parseMeta` fills a missing or unknown `kind` with `"theme"`. `owner` is validated strictly: only `{ "provider": "github", "id": "<digits>", "login": "<text>" }` with no extra keys; a broken owner counts as no owner.
+- `parseMeta` fills a missing or unknown `kind` with `"theme"`. `owner` is validated strictly: only `{ "provider": "github", "id": "<digits>", "login": "<text>" }` with no extra keys; a broken owner counts as no owner. A replaced submission keeps its current file path in `meta.filePath`; `parseMeta` keeps it only when it sits in the submission's own folder and ends in `.sbtheme`. Old records without `filePath` use `submissions/<id>/theme.sbtheme`.
+- The public gallery preview, the public file route and the reviewer file route read the theme file from `meta.filePath` when it is set. `POST /api/review/delete` removes the current file path from meta too.
 - Old submissions without `owner` stay valid: they still list for the reviewer, an approved one is public, and nobody sees it on a Submissions page.
 
 ## Theme review (internal, key only)
@@ -327,13 +330,27 @@ itself when the theme is imported.
 - `tests/account-download.test.ts`: submit gate (`401`, `503`), origin checks,
   owner and maker from the cookie, quota (`429`) early and best effort, failing
   blob list (`502`), the download rule table, and the account list (own records
-  only, limited fields, no file bodies).
+  only, limited fields including description, no file bodies).
+- `tests/update-submission.test.ts`: owner-only in-place update (`404` for
+  another account, signed-out `401`, approved `409`), status reset to `pending`,
+  kept maker snapshot, feedback and `feedbackAt`, invalid file or fields rejected
+  with the old file kept, and quota not counted.
+- `tests/update-submission-blob.test.ts`: the client PUT call, old file removed
+  after the new file and meta, meta-write cleanup, versioned file reads and
+  deletes, a concurrent approval or feedback change refused with `409`, the
+  updated file in the gallery preview after approval, and strict `filePath`
+  parsing.
 - `tests/review-feedback.test.ts`: feedback trimming, whitespace clearing,
   line breaks, limits, keep/clear rules, kept on pending, public list leakage,
   review delete (meta first, missing file ok) and strict meta parsing.
 - `tests/review-file.test.ts`: the reviewer file route needs the key, `GET`
   and a valid id, downloads any status (including old unowned records), and
   the public file route keeps its rules without reading the review key.
+- `tests/account-tabs.test.ts`: the three status tabs with count pills,
+  `Needs changes` for rejected records, default tab when Pending is empty,
+  per-tab card list, tab order in the keyboard tab sequence, the update success
+  notice with earlier feedback, the list replace helper, and the prefilled
+  update form with a locked maker.
 - `tests/submit-gate.test.ts`: the signed-out gate, locked Made by field,
   account strip, top bar sign-in and account chip, the account page and
   client parsers, and the download session check before a download starts.
