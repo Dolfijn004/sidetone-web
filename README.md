@@ -131,7 +131,7 @@ How the endpoint works:
 
 ## GitHub sign-in and accounts
 
-The site uses GitHub OAuth with its own small code in `api/auth/`. No other provider and no auth library are used.
+The site uses GitHub OAuth with its own small code in `api/auth/`. No other provider and no auth library are used. The four public auth URLs are served by one catch-all function, `api/auth/[...path].ts`, which calls the shared handlers in `src/lib/authHandlers.ts`. This keeps the deployment under the Vercel Hobby limit of 12 Serverless Functions, with headroom for future routes.
 
 - `AUTH_BASE_URL` is required per environment (Production, Preview, Development). It is used for the OAuth `redirect_uri`, for the absolute redirect after sign-in, for the `returnTo` check, and for the same-origin checks on logout and submit. The request Host is never trusted. If `AUTH_BASE_URL` is missing or invalid, the auth routes (`/api/auth/login`, `/api/auth/callback`, `/api/auth/logout`, `/api/auth/me`) and submit return `503`. Only a localhost request (when `AUTH_BASE_URL` is not set) may fall back to its own origin for local development.
 - `GET /api/auth/login?returnTo=/submit` sets a short-lived signed cookie `st_oauth_state` (HttpOnly, SameSite=Lax, Path=/api/auth, 10 minutes; plus `Secure` only when `AUTH_BASE_URL` is `https://`) and redirects to GitHub. The cookie holds the random state, the safe `returnTo` path and the PKCE `code_verifier`, signed with `SESSION_SECRET`. The browser is sent to GitHub with `state`, `code_challenge` and `code_challenge_method=S256` (PKCE is always on). `returnTo` is checked with `new URL(returnTo, AUTH_BASE_URL)`: it must stay on the same origin and start with `/`. Backslashes, control characters and percent-encoded tricks (`/\evil.com`, `/%5cevil.com`, tabs, newlines) fall back to `/`.
@@ -326,7 +326,10 @@ itself when the theme is imported.
   secret, bad shape, expiry, cookie flags and parsing.
 - `tests/auth-server.test.ts`: login redirect, state cookie, PKCE, strict
   returnTo checks, callback state checks, GitHub exchange, session cookie,
-  missing settings, `AUTH_BASE_URL` rules, `me` and `logout` origin checks.
+  missing settings, `AUTH_BASE_URL` rules, `me` and `logout` origin checks,
+  the catch-all auth dispatch for all four URLs, wrong-method responses and
+  unknown auth subpaths (`404`), and that `api/` stays within the 12-function
+  Vercel Hobby limit with one auth function.
 - `tests/account-download.test.ts`: submit gate (`401`, `503`), origin checks,
   owner and maker from the cookie, quota (`429`) early and best effort, failing
   blob list (`502`), the download rule table, and the account list (own records
