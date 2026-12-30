@@ -317,6 +317,22 @@ test('a download checks /api/auth/me first and reports an expired session instea
     }),
     'error',
   );
+
+  // A server error (for example missing AUTH_BASE_URL) is not an expired session.
+  const unavailableFetcher = (async () =>
+    new Response(JSON.stringify({ ok: false, error: 'Sign-in is not set up on this server yet.' }), {
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+    })) as typeof fetch;
+  assert.equal(
+    await downloadOwnFile('/api/themes/abc/file', {
+      fetcher: unavailableFetcher,
+      navigate: () => {
+        throw new Error('must not navigate');
+      },
+    }),
+    'error',
+  );
 });
 
 test('account dates and file sizes render like the mockups', () => {
