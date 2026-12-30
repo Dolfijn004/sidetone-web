@@ -1,21 +1,31 @@
-import { jsonResponse } from '../../src/lib/apiResponse.js';
+import { jsonResponse } from './apiResponse.js';
 import {
   callbackUrl,
   clearStateCookieHeader,
+  codeChallenge,
   decodeStateCookie,
+  hasSameOrigin,
+  newCodeVerifier,
+  newState,
   parseGithubUser,
+  resolveAuthBaseUrl,
   resolveAuthConfig,
   safeReturnTo,
   signInErrorPage,
+  stateCookieHeader,
+  usesSecureCookies,
   type GithubAuthDeps,
-} from '../../src/lib/githubAuth.js';
+} from './githubAuth.js';
 import {
+  SESSION_COOKIE,
   STATE_COOKIE,
+  clearCookieHeader,
   constantTimeEqual,
+  getSession,
   parseCookies,
   sessionCookieHeader,
   type SessionUser,
-} from '../../src/lib/session.js';
+} from './session.js';
 
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const GITHUB_USER_URL = 'https://api.github.com/user';
@@ -72,8 +82,41 @@ async function fetchGithubUser(fetchImpl: typeof fetch, accessToken: string): Pr
   return parseGithubUser(data);
 }
 
+/** Start GitHub sign-in: set the signed state cookie, then send the browser to GitHub. */
+export async function handleLogin(request: Request, deps: GithubAuthDeps = {}): Promise<Response> {
+  if (request.method !== 'GET') {
+    return jsonResponse(405, { ok: false, error: 'Use GET to sign in.' }, { allow: 'GET' });
+  }
+  const config = resolveAuthConfig(request, deps);
+  if (!config) {
+    return jsonResponse(503, {
+      ok: false,
+      error: 'Sign-in is not set up on this server yet.',
+    });
+  }
+  const returnTo = safeReturnTo(new URL(request.url).searchParams.get('returnTo'), config.baseUrl);
+  const state = newState();
+  const codeVerifier = newCodeVerifier();
+  const authorize = new URL('https://github.com/login/oauth/authorize');
+  authorize.searchParams.set('client_id', config.clientId);
+  authorize.searchParams.set('redirect_uri', callbackUrl(config));
+  authorize.searchParams.set('state', state);
+  authorize.searchParams.set('code_challenge', codeChallenge(codeVerifier));
+  authorize.searchParams.set('code_challenge_method', 'S256');
+
+  const headers = new Headers({
+    location: authorize.toString(),
+    'cache-control': 'no-store',
+  });
+  headers.append(
+    'set-cookie',
+    stateCookieHeader(state, returnTo, codeVerifier, config.sessionSecret, config.secureCookies),
+  );
+  return new Response(null, { status: 302, headers });
+}
+
 /** GitHub sends the browser back here. Check state, swap the code, read the user, set the session. */
-export async function GET(request: Request, deps: GithubAuthDeps = {}): Promise<Response> {
+export async function handleCallback(request: Request, deps: GithubAuthDeps = {}): Promise<Response> {
   /** Clear the state cookie on every path, also on errors. */
   const finish = (response: Response, secureCookies: boolean): Response => {
     response.headers.append('set-cookie', clearStateCookieHeader(secureCookies));
@@ -180,4 +223,38 @@ export async function GET(request: Request, deps: GithubAuthDeps = {}): Promise<
   );
   headers.append('set-cookie', clearStateCookieHeader(config.secureCookies));
   return new Response(null, { status: 302, headers });
+}
+
+/** Clear the session cookie. Same-origin POST only. */
+export async function handleLogout(request: Request, deps: GithubAuthDeps = {}): Promise<Response> {
+  if (request.method !== 'POST') {
+    return jsonResponse(405, { ok: false, error: 'Use POST to sign out.' }, { allow: 'POST' });
+  }
+  const baseUrl = resolveAuthBaseUrl(request, deps.baseUrl);
+  if (!baseUrl) {
+    return jsonResponse(503, { ok: false, error: 'Sign-out is not set up on this server yet.' });
+  }
+  if (!hasSameOrigin(request, baseUrl)) {
+    return jsonResponse(403, { ok: false, error: 'Sign out must come from this site.' });
+  }
+  return jsonResponse(
+    200,
+    { ok: true },
+    { 'set-cookie': clearCookieHeader(SESSION_COOKIE, '/', usesSecureCookies(baseUrl)) },
+  );
+}
+
+/** Tell the browser who is signed in, or `null` when signed out. */
+export async function handleMe(request: Request, deps: GithubAuthDeps = {}): Promise<Response> {
+  if (request.method !== 'GET') {
+    return jsonResponse(405, { ok: false, error: 'Use GET to read the session.' }, { allow: 'GET' });
+  }
+  if (!resolveAuthBaseUrl(request, deps.baseUrl)) {
+    return jsonResponse(503, { ok: false, error: 'Sign-in is not set up on this server yet.' });
+  }
+  const session = getSession(request, deps);
+  const user = session
+    ? { id: session.uid, login: session.login, avatar: session.avatar }
+    : null;
+  return jsonResponse(200, { user });
 }
