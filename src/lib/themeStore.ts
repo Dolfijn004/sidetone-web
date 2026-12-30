@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { del, get, list, put } from '@vercel/blob';
 import type { ThemeTag } from '../data/themes.js';
 
@@ -30,6 +31,8 @@ export type StoredThemeMeta = {
   /** Owner from the signed session at upload. Missing on old submissions. */
   owner?: StoredThemeOwner;
   kind?: SubmissionKind;
+  /** Blob path of the current theme file. Missing on old records: use the default path. */
+  filePath?: string;
   /** One plain-text reviewer message, kept until the reviewer removes it. */
   feedback?: string;
   feedbackAt?: string;
@@ -44,11 +47,21 @@ export interface ThemeStore {
   listMetas(): Promise<StoredThemeMeta[]>;
   readMeta(id: string): Promise<StoredThemeMeta | null>;
   writeMeta(meta: StoredThemeMeta): Promise<void>;
-  readFile(id: string): Promise<StoredThemeFile | null>;
+  /** Read the theme file of this meta, using its stored file path when set. */
+  readFile(meta: Pick<StoredThemeMeta, 'id' | 'filePath'>): Promise<StoredThemeFile | null>;
   /** Store a new submission: the theme file first, then its meta. Cleans up on failure. */
   createSubmission(id: string, meta: StoredThemeMeta, fileText: string): Promise<void>;
+  /**
+   * Replace the file and meta of an existing submission. Stores the new file
+   * first, writes the meta, then removes the old file. Returns the saved meta.
+   */
+  replaceSubmission(
+    previous: StoredThemeMeta,
+    meta: StoredThemeMeta,
+    fileText: string,
+  ): Promise<StoredThemeMeta>;
   /** Remove the meta and the theme file of one submission. */
-  deleteSubmission(id: string): Promise<void>;
+  deleteSubmission(id: string, filePath?: string): Promise<void>;
 }
 
 export type BlobApi = {
@@ -81,6 +94,19 @@ export function metaPath(id: string): string {
 
 export function themeFilePath(id: string): string {
   return `submissions/${id}/theme.sbtheme`;
+}
+
+/** A stored theme file path must sit in the id's own folder and end in .sbtheme. */
+export function isSubmissionFilePath(id: string, value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const prefix = `submissions/${id}/`;
+  if (!value.startsWith(prefix)) return false;
+  const name = value.slice(prefix.length);
+  return (
+    name.length <= 100 &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]*\.sbtheme$/.test(name) &&
+    !name.includes('..')
+  );
 }
 
 function parseMeta(text: string): StoredThemeMeta | null {
@@ -136,6 +162,8 @@ function parseMeta(text: string): StoredThemeMeta | null {
   }
   // Old metas without a kind are themes. Unknown values also read as theme.
   const kind: SubmissionKind = data.kind === 'extension' ? 'extension' : 'theme';
+  // A broken file path reads as the default path. It can never point outside the id folder.
+  const filePath = isSubmissionFilePath(id, data.filePath) ? data.filePath : undefined;
   return {
     id,
     status: status as ThemeStatus,
@@ -145,6 +173,7 @@ function parseMeta(text: string): StoredThemeMeta | null {
     ...(typeof data.description === 'string' ? { description: data.description } : {}),
     tags: tags as ThemeTag[],
     ...(typeof data.fileName === 'string' ? { fileName: data.fileName } : {}),
+    ...(filePath ? { filePath } : {}),
     ...(typeof data.fileSize === 'number' ? { fileSize: data.fileSize } : {}),
     ...(theme && typeof theme.name === 'string' && typeof theme.version === 'number' && typeof theme.base === 'string'
       ? { theme: { name: theme.name, version: theme.version, base: theme.base } }
@@ -216,8 +245,8 @@ export function createBlobThemeStore(blob: BlobApi, token: string): ThemeStore {
       });
     },
 
-    async readFile(id: string): Promise<StoredThemeFile | null> {
-      const result = await blob.get(themeFilePath(id), { access: 'private', token });
+    async readFile(meta: Pick<StoredThemeMeta, 'id' | 'filePath'>): Promise<StoredThemeFile | null> {
+      const result = await blob.get(meta.filePath ?? themeFilePath(meta.id), { access: 'private', token });
       if (!result || result.statusCode !== 200 || !result.stream) return null;
       return { stream: result.stream, size: result.blob.size };
     },
@@ -242,12 +271,59 @@ export function createBlobThemeStore(blob: BlobApi, token: string): ThemeStore {
       }
     },
 
-    async deleteSubmission(id: string): Promise<void> {
+    async replaceSubmission(
+      previous: StoredThemeMeta,
+      meta: StoredThemeMeta,
+      fileText: string,
+    ): Promise<StoredThemeMeta> {
+      const id = meta.id;
+      const oldPath = previous.filePath ?? themeFilePath(id);
+      // A new path lets the new file and the meta land before the old file is removed.
+      const newPath = `submissions/${id}/theme-${randomBytes(8).toString('hex')}.sbtheme`;
+      await blob.put(newPath, fileText, {
+        access: 'private',
+        addRandomSuffix: false,
+        contentType: 'application/json',
+        token,
+      });
+      const nextMeta: StoredThemeMeta = { ...meta, filePath: newPath };
+      try {
+        await blob.put(metaPath(id), JSON.stringify(nextMeta, null, 2), {
+          access: 'private',
+          addRandomSuffix: false,
+          allowOverwrite: true,
+          contentType: 'application/json',
+          token,
+        });
+      } catch (error) {
+        // The old file and meta are still in place. Remove the new file.
+        await removeBlob(newPath, { token }).catch(() => undefined);
+        throw error;
+      }
+      try {
+        await removeBlob(oldPath, { token });
+      } catch {
+        // A missing old file is not an error. A failed cleanup leaves at most a
+        // private orphan file; the meta already points to the new file.
+      }
+      return nextMeta;
+    },
+
+    async deleteSubmission(id: string, filePath?: string): Promise<void> {
+      let target = filePath;
+      if (!target) {
+        // Old callers do not pass the path. Read it from meta before meta is removed.
+        try {
+          target = (await readMeta(id))?.filePath;
+        } catch {
+          // Fall back to the default file path and let the meta delete report errors.
+        }
+      }
       // Remove the meta first, so the submission leaves every list at once.
       // A status write that runs at the same time can fail or recreate the meta.
       await removeBlob(metaPath(id), { token });
       try {
-        await removeBlob(themeFilePath(id), { token });
+        await removeBlob(target ?? themeFilePath(id), { token });
       } catch {
         // A missing file is not an error. A failed cleanup leaves at most a
         // private orphan file, which no route can reach without the meta.
