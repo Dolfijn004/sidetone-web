@@ -47,7 +47,7 @@ function makeRequest(
     const picked = file ?? { name: 'harbor.sbtheme', content: themeFile() };
     form.set('file', new File([picked.content], picked.name, { type: 'application/json' }));
   }
-  const headers: Record<string, string> = { ...options.headers };
+  const headers: Record<string, string> = { origin: 'http://localhost', ...options.headers };
   const session = options.session === undefined ? SESSION_USER : options.session;
   if (session) headers.cookie = sessionCookie(session);
   return new Request('http://localhost/api/submit', { method: 'POST', body: form, headers });
@@ -173,7 +173,11 @@ test('malformed multipart data returns 400', async () => {
   const response = await POST(
     new Request('http://localhost/api/submit', {
       method: 'POST',
-      headers: { 'content-type': 'multipart/form-data; boundary=abc', cookie: sessionCookie() },
+      headers: {
+        'content-type': 'multipart/form-data; boundary=abc',
+        cookie: sessionCookie(),
+        origin: 'http://localhost',
+      },
       body: 'not really multipart',
     }),
     { sessionSecret: TEST_SESSION_SECRET, store: new MemoryThemeStore(), token: 'test-token' },
@@ -186,7 +190,7 @@ test('wrong request type returns 415', async () => {
   const response = await POST(
     new Request('http://localhost/api/submit', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', cookie: sessionCookie() },
+      headers: { 'content-type': 'application/json', cookie: sessionCookie(), origin: 'http://localhost' },
       body: '{}',
     }),
     { sessionSecret: TEST_SESSION_SECRET, store: new MemoryThemeStore(), token: 'test-token' },
@@ -211,6 +215,7 @@ test('an oversized request body is rejected with 413 before parsing', async () =
         'content-type': 'multipart/form-data; boundary=x',
         'content-length': String(MAX_REQUEST_BYTES + 1),
         cookie: sessionCookie(),
+        origin: 'http://localhost',
       },
       body: 'x',
     }),
@@ -327,7 +332,7 @@ test('a tag sent as a file part is rejected with 400', async () => {
   const request = new Request('http://localhost/api/submit', {
     method: 'POST',
     body: form,
-    headers: { cookie: sessionCookie() },
+    headers: { cookie: sessionCookie(), origin: 'http://localhost' },
   });
   const store = new MemoryThemeStore();
   const response = await submit(request, { store });

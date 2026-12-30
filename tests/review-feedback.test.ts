@@ -117,6 +117,31 @@ test('bad feedback is refused with 400 and changes nothing', async () => {
   assert.equal(normalizeFeedback('\u0000x').ok, false);
 });
 
+test('whitespace-only feedback counts as clearing and also removes feedbackAt', async () => {
+  assert.deepEqual(normalizeFeedback(''), { ok: true, value: null });
+  assert.deepEqual(normalizeFeedback('   '), { ok: true, value: null });
+  assert.deepEqual(normalizeFeedback(' \n\t \n '), { ok: true, value: null });
+  assert.deepEqual(normalizeFeedback('  hello  '), { ok: true, value: 'hello' });
+
+  for (const whitespace of ['', '   ', ' \n\t \n ']) {
+    const store = seed();
+    assert.equal(store.metas.get(ID_B)?.feedback, 'Older note.');
+    assert.equal(store.metas.get(ID_B)?.feedbackAt, '2026-12-29T09:00:00.000Z');
+    const response = await REVIEW_STATUS(
+      statusRequest({ id: ID_B, status: 'pending', feedback: whitespace }),
+      { store, reviewKey: KEY, now: () => new Date('2027-01-02T00:00:00.000Z') },
+    );
+    assert.equal(response.status, 200, JSON.stringify(whitespace));
+    const body = await response.json();
+    assert.equal(body.status, 'pending');
+    assert.equal('feedback' in body, false, JSON.stringify(whitespace));
+    assert.equal('feedbackAt' in body, false, JSON.stringify(whitespace));
+    const saved = store.metas.get(ID_B);
+    assert.equal('feedback' in (saved ?? {}), false);
+    assert.equal('feedbackAt' in (saved ?? {}), false);
+  }
+});
+
 test('feedback is kept when omitted, kept on approved and pending, and only an empty message clears it', async () => {
   const store = seed();
   const deps = { store, reviewKey: KEY, now: () => NOW };
@@ -157,6 +182,7 @@ test('feedback is kept when omitted, kept on approved and pending, and only an e
   assert.equal('feedback' in clearedBody, false);
   assert.equal('feedbackAt' in clearedBody, false);
   assert.equal('feedback' in (store.metas.get(ID_A) ?? {}), false);
+  assert.equal('feedbackAt' in (store.metas.get(ID_A) ?? {}), false);
 });
 
 test('review list shows owner and feedback; the public themes list never leaks them', async () => {
@@ -253,8 +279,7 @@ test('deleting an approved submission removes it from the public themes list', a
   assert.equal(file.status, 404);
 });
 
-test('the blob store deletes both blobs in one call and parses owner, kind and feedback', async () => {
-  const calls: { method: string; args: unknown[] }[] = [];
+test('the blob store parses owner, kind and feedback', async () => {
   const stored = meta(ID_A, 'approved', { feedback: 'Nice.', feedbackAt: '2026-12-30T13:00:00.000Z' });
   const blob = {
     list: (async () => ({ blobs: [], hasMore: false, cursor: undefined })) as never,
@@ -263,9 +288,6 @@ test('the blob store deletes both blobs in one call and parses owner, kind and f
       return { statusCode: 200, stream: new Response(text).body, headers: new Headers(), blob: { size: text.length } };
     }) as never,
     put: (async () => ({ pathname: 'x', url: 'u' })) as never,
-    del: (async (...args: unknown[]) => {
-      calls.push({ method: 'del', args });
-    }) as never,
   };
   const store = createBlobThemeStore(blob, 'test-token');
   const read = await store.readMeta(ID_A);
@@ -273,20 +295,78 @@ test('the blob store deletes both blobs in one call and parses owner, kind and f
   assert.equal(read?.kind, 'theme');
   assert.equal(read?.feedback, 'Nice.');
   assert.equal(read?.feedbackAt, '2026-12-30T13:00:00.000Z');
-
-  await store.deleteSubmission(ID_A);
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].args[0], [`submissions/${ID_A}/meta.json`, `submissions/${ID_A}/theme.sbtheme`]);
-  assert.deepEqual(calls[0].args[1], { token: 'test-token' });
 });
 
-test('parseMeta drops a malformed owner and keeps old records without owner valid', async () => {
+test('the blob store deletes meta first, then the file, and treats a missing file as no error', async () => {
+  const calls: { pathname: string; options: unknown }[] = [];
+  let failFile = false;
+  const store = createBlobThemeStore(
+    {
+      list: (async () => ({ blobs: [], hasMore: false, cursor: undefined })) as never,
+      get: (async () => null) as never,
+      put: (async () => ({ pathname: 'x', url: 'u' })) as never,
+      del: (async (pathname: string, options: unknown) => {
+        calls.push({ pathname, options });
+        if (failFile && pathname.endsWith('theme.sbtheme')) throw new Error('blob not found');
+      }) as never,
+    },
+    'test-token',
+  );
+
+  await store.deleteSubmission(ID_A);
+  assert.deepEqual(
+    calls.map((call) => call.pathname),
+    [`submissions/${ID_A}/meta.json`, `submissions/${ID_A}/theme.sbtheme`],
+  );
+  assert.deepEqual(calls[0].options, { token: 'test-token' });
+  assert.deepEqual(calls[1].options, { token: 'test-token' });
+
+  // A missing file is not an error.
+  calls.length = 0;
+  failFile = true;
+  await store.deleteSubmission(ID_A);
+  assert.deepEqual(
+    calls.map((call) => call.pathname),
+    [`submissions/${ID_A}/meta.json`, `submissions/${ID_A}/theme.sbtheme`],
+  );
+
+  // If deleting meta fails, the file is not touched and the error goes up.
+  calls.length = 0;
+  const metaFails = createBlobThemeStore(
+    {
+      list: (async () => ({ blobs: [], hasMore: false, cursor: undefined })) as never,
+      get: (async () => null) as never,
+      put: (async () => ({ pathname: 'x', url: 'u' })) as never,
+      del: (async (pathname: string) => {
+        calls.push({ pathname, options: null });
+        if (pathname.endsWith('meta.json')) throw new Error('meta delete failed');
+      }) as never,
+    },
+    'test-token',
+  );
+  await assert.rejects(() => metaFails.deleteSubmission(ID_A), /meta delete failed/);
+  assert.deepEqual(
+    calls.map((call) => call.pathname),
+    [`submissions/${ID_A}/meta.json`],
+  );
+});
+
+test('parseMeta fills old kind as theme and drops any broken owner', async () => {
+  const base = meta(ID_A, 'pending');
   const records: Record<string, unknown> = {
-    bad: { ...meta(ID_A, 'pending'), owner: { provider: 'github', id: 'not-numeric', login: 'x' } },
     legacy: (() => {
-      const { owner: _owner, kind: _kind, ...legacy } = meta(ID_A, 'pending');
+      const { owner: _owner, kind: _kind, ...legacy } = base;
       return legacy;
     })(),
+    badId: { ...base, owner: { provider: 'github', id: 'not-numeric', login: 'x' } },
+    numericId: { ...base, owner: { provider: 'github', id: 123, login: 'x' } },
+    otherProvider: { ...base, owner: { provider: 'gitlab', id: '123', login: 'x' } },
+    extraKey: { ...base, owner: { provider: 'github', id: '123', login: 'x', admin: true } },
+    missingKey: { ...base, owner: { provider: 'github', id: '123' } },
+    controlLogin: { ...base, owner: { provider: 'github', id: '123', login: 'ja\u0000son' } },
+    spacedLogin: { ...base, owner: { provider: 'github', id: '123', login: ' jason ' } },
+    emptyLogin: { ...base, owner: { provider: 'github', id: '123', login: '' } },
+    unknownKind: { ...base, kind: 'plugin', owner: undefined },
   };
   for (const [label, record] of Object.entries(records)) {
     const blob = {
@@ -301,6 +381,6 @@ test('parseMeta drops a malformed owner and keeps old records without owner vali
     const read = await store.readMeta(ID_A);
     assert.ok(read, label);
     assert.equal(read.owner, undefined, label);
-    if (label === 'legacy') assert.equal(read.kind, undefined, label);
+    assert.equal(read.kind, 'theme', label);
   }
 });
