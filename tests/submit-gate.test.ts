@@ -16,6 +16,7 @@ import {
   shouldRedirectToSignIn,
   type AccountSubmission,
 } from '../src/lib/account.ts';
+import { downloadOwnFile } from '../src/lib/accountDownload.ts';
 import { fetchSession, loginUrl, parseSessionUser } from '../src/lib/auth.ts';
 
 const USER = { id: '1234567', login: 'jason', avatar: '' };
@@ -260,6 +261,62 @@ test('a first signed-out visit redirects to sign-in, but an in-tab sign-out does
   assert.equal(shouldRedirectToSignIn(false, USER, false), false, 'signed in');
   assert.equal(shouldRedirectToSignIn(false, null, true), false, 'signed out in this tab');
   assert.equal(shouldRedirectToSignIn(true, USER, true), false, 'loading with a session');
+});
+
+test('a download checks /api/auth/me first and reports an expired session instead of starting the download', async () => {
+  const expiredCalls: string[] = [];
+  let navigated = '';
+  const expiredFetcher = (async (input: string | URL | Request) => {
+    expiredCalls.push(String(input));
+    return new Response(JSON.stringify({ user: null }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+  assert.equal(
+    await downloadOwnFile('/api/themes/abc/file', {
+      fetcher: expiredFetcher,
+      navigate: (url) => {
+        navigated = url;
+      },
+    }),
+    'expired',
+  );
+  assert.deepEqual(expiredCalls, ['/api/auth/me']);
+  assert.equal(navigated, '');
+
+  const okCalls: string[] = [];
+  const okFetcher = (async (input: string | URL | Request) => {
+    okCalls.push(String(input));
+    return new Response(JSON.stringify({ user: USER }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+  assert.equal(
+    await downloadOwnFile('/api/themes/abc/file', {
+      fetcher: okFetcher,
+      navigate: (url) => {
+        navigated = url;
+      },
+    }),
+    'started',
+  );
+  assert.deepEqual(okCalls, ['/api/auth/me']);
+  assert.equal(navigated, '/api/themes/abc/file');
+
+  const failingFetcher = (async () => {
+    throw new TypeError('offline');
+  }) as typeof fetch;
+  assert.equal(
+    await downloadOwnFile('/api/themes/abc/file', {
+      fetcher: failingFetcher,
+      navigate: () => {
+        throw new Error('must not navigate');
+      },
+    }),
+    'error',
+  );
 });
 
 test('account dates and file sizes render like the mockups', () => {

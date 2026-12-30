@@ -72,6 +72,18 @@ test('the session cookie is HttpOnly, Secure, SameSite=Lax and lives 30 days', (
   assert.match(clear, /^st_session=;/);
   assert.match(clear, /Max-Age=0$/);
   assert.match(clear, /Path=\//);
+  assert.match(clear, /; Secure/);
+});
+
+test('the Secure flag is left off when the base URL is http', () => {
+  const header = sessionCookieHeader(USER, SECRET, NOW, false);
+  assert.match(header, /; HttpOnly/);
+  assert.match(header, /; SameSite=Lax/);
+  assert.match(header, /; Max-Age=2592000$/);
+  assert.doesNotMatch(header, /Secure/);
+  const clear = clearCookieHeader(SESSION_COOKIE, '/', false);
+  assert.match(clear, /Max-Age=0$/);
+  assert.doesNotMatch(clear, /Secure/);
 });
 
 test('getSession reads the cookie, checks the secret and the expiry', () => {
