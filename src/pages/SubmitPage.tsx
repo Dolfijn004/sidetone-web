@@ -3,7 +3,10 @@ import { Link } from 'react-router-dom';
 import { MAX_SUBMIT_TAGS, SUBMIT_TAGS, type ThemeTag } from '../data/themes';
 import { MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, MAX_THEME_FILE_BYTES, parseThemeFile } from '../lib/themeFile';
 import { isThemeFileName, validateSubmitFields, type FieldErrors } from '../lib/submitValidation';
-import { submitTheme } from '../lib/submitTheme';
+import { SubmitRequestError, submitTheme } from '../lib/submitTheme';
+import { loginUrl } from '../lib/auth';
+import { useSession } from '../components/SessionProvider';
+import SubmitGate from '../components/SubmitGate';
 
 type PickedFile = {
   name: string;
@@ -12,8 +15,8 @@ type PickedFile = {
 };
 
 export default function SubmitPage() {
+  const { user, loading, signOut } = useSession();
   const [themeName, setThemeName] = useState('');
-  const [maker, setMaker] = useState('');
   const [description, setDescription] = useState('');
   const [tags, setTags] = useState<ThemeTag[]>([]);
   const [file, setFile] = useState<PickedFile | null>(null);
@@ -22,10 +25,11 @@ export default function SubmitPage() {
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [done, setDone] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
-  const makerRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLInputElement>(null);
   const dropzoneButtonRef = useRef<HTMLButtonElement>(null);
   const thanksHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -51,6 +55,7 @@ export default function SubmitPage() {
     setFieldErrors({});
     setFileErrors([]);
     setSubmitError('');
+    setSessionExpired(false);
   };
 
   const toggleTag = (tag: ThemeTag) => {
@@ -98,7 +103,10 @@ export default function SubmitPage() {
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!user) return;
     resetErrors();
+    // Made by is locked to the GitHub account name.
+    const maker = user.login;
     const nextErrors = validateSubmitFields({
       themeName,
       maker,
@@ -109,7 +117,6 @@ export default function SubmitPage() {
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0 || !file) {
       if (nextErrors.name) nameRef.current?.focus();
-      else if (nextErrors.maker) makerRef.current?.focus();
       else if (nextErrors.description) descriptionRef.current?.focus();
       else if (nextErrors.tags) dropzoneButtonRef.current?.focus();
       else if (nextErrors.file) dropzoneButtonRef.current?.focus();
@@ -120,7 +127,7 @@ export default function SubmitPage() {
     try {
       await submitTheme({
         themeName: themeName.trim(),
-        maker: maker.trim(),
+        maker,
         ...(description.trim() ? { description: description.trim() } : {}),
         tags,
         fileName: file.name,
@@ -128,14 +135,25 @@ export default function SubmitPage() {
       });
       setDone(true);
     } catch (error) {
-      setSubmitError(
-        error instanceof Error && error.message
-          ? error.message
-          : 'The theme could not be sent. Try again in a moment.',
-      );
+      if (error instanceof SubmitRequestError && error.status === 401) {
+        setSessionExpired(true);
+        setSubmitError('Your session expired. Sign in again to send your theme.');
+      } else {
+        setSubmitError(
+          error instanceof Error && error.message
+            ? error.message
+            : 'The theme could not be sent. Try again in a moment.',
+        );
+      }
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSignOut = () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    void signOut().finally(() => setSigningOut(false));
   };
 
   if (done) {
@@ -158,12 +176,48 @@ export default function SubmitPage() {
             Thanks, it&apos;s in the queue
           </h1>
           <p className="lede">
-            A person will check your theme by hand. If it passes, it will show up in the gallery.
+            A person will check your theme by hand. Follow its status and read feedback on your
+            Submissions page.
           </p>
-          <Link to="/" className="btn btn-secondary">
-            Back to themes
-          </Link>
+          <div className="thanks-actions">
+            <Link to="/account/submissions" className="btn btn-primary">
+              View your submissions
+            </Link>
+            <Link to="/" className="btn btn-secondary">
+              Back to themes
+            </Link>
+          </div>
         </div>
+      </div>
+    );
+  }
+
+  const head = (
+    <div className="submit-head">
+      <p className="caption">FOR THEME MAKERS</p>
+      <h1>Submit a theme</h1>
+      <p className="lede">
+        Made a theme? Send it in. Every theme is checked by hand before it shows up in the gallery.
+      </p>
+    </div>
+  );
+
+  if (loading) {
+    return (
+      <div className="page submit-page">
+        {head}
+        <p className="empty-state" role="status">
+          Checking sign-in…
+        </p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="page submit-page">
+        {head}
+        <SubmitGate />
       </div>
     );
   }
@@ -174,15 +228,25 @@ export default function SubmitPage() {
 
   return (
     <div className="page submit-page">
-      <div className="submit-head">
-        <p className="caption">FOR THEME MAKERS</p>
-        <h1>Submit a theme</h1>
-        <p className="lede">
-          Made a theme? Send it in. Every theme is checked by hand before it shows up in the gallery.
-        </p>
-      </div>
+      {head}
 
       <form className="form-card" onSubmit={onSubmit} noValidate>
+        <div className="account-strip">
+          <div className="account-strip-id">
+            {user.avatar ? (
+              <img className="account-avatar" src={user.avatar} alt="" width={28} height={28} />
+            ) : (
+              <span className="account-avatar account-avatar-fallback" aria-hidden="true">
+                {user.login.slice(0, 1).toUpperCase()}
+              </span>
+            )}
+            <span>Signed in as @{user.login}</span>
+          </div>
+          <button type="button" className="link-button" disabled={signingOut} onClick={handleSignOut}>
+            {signingOut ? 'Signing out…' : 'Sign out'}
+          </button>
+        </div>
+
         <div className="field">
           <label htmlFor="theme-name">Theme name</label>
           <input
@@ -210,25 +274,16 @@ export default function SubmitPage() {
         <div className="field">
           <label htmlFor="theme-maker">Made by</label>
           <input
-            ref={makerRef}
             id="theme-maker"
-            className="input"
+            className="input input-locked"
             type="text"
-            maxLength={MAX_NAME_LENGTH}
-            value={maker}
-            onChange={(event) => {
-              setMaker(event.target.value);
-              clearFieldError('maker');
-            }}
-            aria-invalid={fieldErrors.maker ? true : undefined}
-            aria-describedby={fieldErrors.maker ? 'theme-maker-error' : undefined}
-            required
+            value={user.login}
+            readOnly
+            aria-describedby="theme-maker-hint"
           />
-          {fieldErrors.maker && (
-            <p className="field-error" id="theme-maker-error">
-              {fieldErrors.maker}
-            </p>
-          )}
+          <p className="field-hint" id="theme-maker-hint">
+            Your GitHub username. Shown as the maker in the gallery.
+          </p>
         </div>
 
         <div className="field">
@@ -362,8 +417,9 @@ export default function SubmitPage() {
         </div>
 
         <div className="note-box">
-          <strong>Every theme is checked by hand.</strong> A person imports the file into Sidetone and checks the
-          colours before it is listed. Submissions stay private until then.
+          <strong>Every theme is checked by hand.</strong> Follow this submission and read feedback
+          under <Link to="/account/submissions">Submissions</Link>. A person imports the file into
+          Sidetone and checks the colours before it is listed. Submissions stay private until then.
         </div>
 
         <p className="agent-line">
@@ -375,9 +431,19 @@ export default function SubmitPage() {
         </p>
 
         {submitError && (
-          <p className="submit-error" role="alert">
-            {submitError}
-          </p>
+          <div className="submit-error" role="alert">
+            <p>{submitError}</p>
+            {sessionExpired && (
+              <a
+                href={loginUrl('/submit')}
+                className="btn btn-secondary btn-sm"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Sign in again
+              </a>
+            )}
+          </div>
         )}
 
         <button type="submit" className="btn btn-primary" disabled={submitting}>
