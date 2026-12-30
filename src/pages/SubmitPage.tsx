@@ -1,26 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MAX_SUBMIT_TAGS, SUBMIT_TAGS, type ThemeTag } from '../data/themes';
-import { MAX_DESCRIPTION_LENGTH, MAX_NAME_LENGTH, MAX_THEME_FILE_BYTES, parseThemeFile } from '../lib/themeFile';
-import { isThemeFileName, validateSubmitFields, type FieldErrors } from '../lib/submitValidation';
+import { MAX_SUBMIT_TAGS, type ThemeTag } from '../data/themes';
+import { validateSubmitFields, type FieldErrors } from '../lib/submitValidation';
 import { SubmitRequestError, submitTheme } from '../lib/submitTheme';
 import { loginUrl } from '../lib/auth';
+import { useThemeFilePicker } from '../lib/useThemeFilePicker';
 import { useSession } from '../components/SessionProvider';
 import SubmitGate from '../components/SubmitGate';
-
-type PickedFile = {
-  name: string;
-  size: number;
-  text: string;
-};
+import ThemeFields from '../components/ThemeFields';
+import ThemeFileFeedback from '../components/ThemeFileFeedback';
 
 export default function SubmitPage() {
   const { user, loading, signOut } = useSession();
   const [themeName, setThemeName] = useState('');
   const [description, setDescription] = useState('');
   const [tags, setTags] = useState<ThemeTag[]>([]);
-  const [file, setFile] = useState<PickedFile | null>(null);
-  const [fileErrors, setFileErrors] = useState<string[]>([]);
+  const { file, fileErrors, setFileErrors, pickFile } = useThemeFilePicker();
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -69,29 +64,7 @@ export default function SubmitPage() {
 
   const handleFile = async (picked: File | undefined | null) => {
     resetErrors();
-    setFile(null);
-    if (!picked) return;
-    if (!isThemeFileName(picked.name)) {
-      setFileErrors(['Choose a .sbtheme file. Files must end with .sbtheme.']);
-      return;
-    }
-    if (picked.size > MAX_THEME_FILE_BYTES) {
-      setFileErrors(['The file is larger than 64 KB. Sidetone theme files must stay under 64 KB.']);
-      return;
-    }
-    let text: string;
-    try {
-      text = await picked.text();
-    } catch {
-      setFileErrors(['The file could not be read. Try to choose it again.']);
-      return;
-    }
-    const result = parseThemeFile(text, picked.size);
-    if (!result.ok) {
-      setFileErrors(result.errors);
-      return;
-    }
-    setFile({ name: picked.name, size: picked.size, text });
+    await pickFile(picked);
   };
 
   const onDrop = (event: React.DragEvent<HTMLDivElement>) => {
@@ -247,103 +220,20 @@ export default function SubmitPage() {
           </button>
         </div>
 
-        <div className="field">
-          <label htmlFor="theme-name">Theme name</label>
-          <input
-            ref={nameRef}
-            id="theme-name"
-            className="input"
-            type="text"
-            maxLength={MAX_NAME_LENGTH}
-            value={themeName}
-            onChange={(event) => {
-              setThemeName(event.target.value);
-              clearFieldError('name');
-            }}
-            aria-invalid={fieldErrors.name ? true : undefined}
-            aria-describedby={fieldErrors.name ? 'theme-name-error' : undefined}
-            required
-          />
-          {fieldErrors.name && (
-            <p className="field-error" id="theme-name-error">
-              {fieldErrors.name}
-            </p>
-          )}
-        </div>
-
-        <div className="field">
-          <label htmlFor="theme-maker">Made by</label>
-          <input
-            id="theme-maker"
-            className="input input-locked"
-            type="text"
-            value={user.login}
-            readOnly
-            aria-describedby="theme-maker-hint"
-          />
-          <p className="field-hint" id="theme-maker-hint">
-            Your GitHub username. Shown as the maker in the gallery.
-          </p>
-        </div>
-
-        <div className="field">
-          <label htmlFor="theme-description">
-            One line about it <span className="optional">(optional)</span>
-          </label>
-          <input
-            ref={descriptionRef}
-            id="theme-description"
-            className="input"
-            type="text"
-            maxLength={MAX_DESCRIPTION_LENGTH}
-            value={description}
-            onChange={(event) => {
-              setDescription(event.target.value);
-              clearFieldError('description');
-            }}
-            aria-invalid={fieldErrors.description ? true : undefined}
-            aria-describedby={fieldErrors.description ? 'theme-description-error' : undefined}
-          />
-          {fieldErrors.description && (
-            <p className="field-error" id="theme-description-error">
-              {fieldErrors.description}
-            </p>
-          )}
-        </div>
-
-        <fieldset className="field tag-field">
-          <legend>
-            Tags <span className="optional">(pick up to {MAX_SUBMIT_TAGS})</span>
-          </legend>
-          <div className="chips">
-            {SUBMIT_TAGS.map((tag) => {
-              const selected = tags.includes(tag);
-              const full = !selected && tags.length >= MAX_SUBMIT_TAGS;
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  className={`chip${selected ? ' selected' : ''}`}
-                  aria-pressed={selected}
-                  disabled={full}
-                  onClick={() => toggleTag(tag)}
-                >
-                  {tag}
-                </button>
-              );
-            })}
-          </div>
-          {tags.length >= MAX_SUBMIT_TAGS && (
-            <p className="tag-hint" role="status">
-              You picked {MAX_SUBMIT_TAGS} tags. Remove one to pick another.
-            </p>
-          )}
-          {fieldErrors.tags && (
-            <p className="field-error" id="theme-tags-error">
-              {fieldErrors.tags}
-            </p>
-          )}
-        </fieldset>
+        <ThemeFields
+          prefix=""
+          themeName={themeName}
+          onThemeName={setThemeName}
+          maker={user.login}
+          description={description}
+          onDescription={setDescription}
+          tags={tags}
+          onToggleTag={toggleTag}
+          fieldErrors={fieldErrors}
+          onClearError={clearFieldError}
+          nameRef={nameRef}
+          descriptionRef={descriptionRef}
+        />
 
         <div className="field">
           <span className="label-text" id="theme-file-label">
@@ -394,26 +284,13 @@ export default function SubmitPage() {
               <span className="dropzone-sub">or click to choose a file</span>
             </button>
           </div>
-          {file && (
-            <p className="file-picked" role="status">
-              <span className="file-ok" aria-hidden="true">
-                ✓
-              </span>{' '}
-              {file.name} is ready ({Math.max(1, Math.round(file.size / 1024))} KB)
-            </p>
-          )}
-          {fieldErrors.file && (
-            <p className="field-error" id="theme-file-error" role="alert">
-              {fieldErrors.file}
-            </p>
-          )}
-          {fileErrors.length > 0 && (
-            <ul className="file-errors" id="file-errors" role="alert">
-              {fileErrors.map((message) => (
-                <li key={message}>{message}</li>
-              ))}
-            </ul>
-          )}
+          <ThemeFileFeedback
+            file={file}
+            fieldError={fieldErrors.file}
+            fileErrors={fileErrors}
+            fieldErrorId="theme-file-error"
+            fileErrorsId="file-errors"
+          />
         </div>
 
         <div className="note-box">

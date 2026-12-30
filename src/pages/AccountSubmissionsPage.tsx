@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useSession } from '../components/SessionProvider';
 import SubmissionCard from '../components/SubmissionCard';
@@ -6,10 +6,21 @@ import { FolderIcon } from '../components/icons';
 import { loginUrl } from '../lib/auth';
 import {
   AccountApiError,
+  SUBMISSION_TABS,
+  defaultSubmissionTab,
   fetchAccountSubmissions,
+  replaceAccountSubmission,
   shouldRedirectToSignIn,
+  submissionCounts,
   type AccountSubmission,
+  type SubmissionStatus,
 } from '../lib/account';
+
+const EMPTY_TAB_TEXT: Record<SubmissionStatus, string> = {
+  pending: 'No submissions are waiting for review.',
+  approved: 'No approved submissions yet.',
+  rejected: 'No submissions need changes.',
+};
 
 function SubmissionsShell({ children }: { children: ReactNode }) {
   return (
@@ -39,18 +50,29 @@ function SignInCard() {
 }
 
 type AccountSubmissionsPageProps = {
-  /** Test hook (same pattern as GalleryPage): skips the fetch and shows these items. */
+  /** Test hooks (same pattern as GalleryPage): skip the fetch and start on a tab. */
   initialItems?: AccountSubmission[];
+  initialTab?: SubmissionStatus;
 };
 
-export default function AccountSubmissionsPage({ initialItems }: AccountSubmissionsPageProps = {}) {
+export default function AccountSubmissionsPage({
+  initialItems,
+  initialTab,
+}: AccountSubmissionsPageProps = {}) {
   const { user, loading } = useSession();
   const injected = initialItems !== undefined;
   const [items, setItems] = useState<AccountSubmission[] | null>(initialItems ?? null);
   const [error, setError] = useState<{ message: string; status: number } | null>(null);
+  const [activeTab, setActiveTab] = useState<SubmissionStatus | null>(initialTab ?? null);
+  const [updatedId, setUpdatedId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   /** A visitor who signs out in this tab stays here and sees the sign-in card. */
   const wasSignedIn = useRef(false);
+  const tabRefs = useRef<Record<SubmissionStatus, HTMLButtonElement | null>>({
+    pending: null,
+    approved: null,
+    rejected: null,
+  });
 
   useEffect(() => {
     document.title = 'Submissions · Sidetone Themes';
@@ -158,26 +180,95 @@ export default function AccountSubmissionsPage({ initialItems }: AccountSubmissi
     );
   }
 
-  const pending = items.filter((item) => item.status === 'pending').length;
-  const approved = items.filter((item) => item.status === 'approved').length;
-  const rejected = items.filter((item) => item.status === 'rejected').length;
-  const countParts = [`${items.length} submission${items.length === 1 ? '' : 's'}`];
-  if (pending > 0) countParts.push(`${pending} pending`);
-  if (approved > 0) countParts.push(`${approved} approved`);
-  if (rejected > 0) countParts.push(`${rejected} rejected`);
+  const counts = submissionCounts(items);
+  const selectedTab = activeTab ?? defaultSubmissionTab(items);
+  const visibleItems = items.filter((item) => item.status === selectedTab);
+
+  const selectTab = (status: SubmissionStatus) => {
+    setActiveTab(status);
+    setUpdatedId(null);
+  };
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % SUBMISSION_TABS.length;
+    else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + SUBMISSION_TABS.length) % SUBMISSION_TABS.length;
+    } else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = SUBMISSION_TABS.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = SUBMISSION_TABS[nextIndex];
+    selectTab(next.status);
+    tabRefs.current[next.status]?.focus();
+  };
+
+  const handleUpdated = (updated: AccountSubmission) => {
+    setItems((current) => (current ? replaceAccountSubmission(current, updated) : current));
+    // The theme is pending again. Show the Pending tab so the card and notice stay in view.
+    setActiveTab('pending');
+    setUpdatedId(updated.id);
+  };
 
   return (
     <SubmissionsShell>
-      <p className="subs-count">{countParts.join(' · ')}</p>
+      <div className="subs-tabs" role="tablist" aria-label="Submission status">
+        {SUBMISSION_TABS.map((tab, index) => {
+          const selected = tab.status === selectedTab;
+          const count = counts[tab.status];
+          return (
+            <button
+              key={tab.status}
+              ref={(node) => {
+                tabRefs.current[tab.status] = node;
+              }}
+              id={`subs-tab-${tab.status}`}
+              type="button"
+              role="tab"
+              className="subs-tab"
+              aria-selected={selected}
+              aria-controls="subs-panel"
+              tabIndex={selected ? 0 : -1}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+              onClick={() => selectTab(tab.status)}
+            >
+              {tab.label}
+              <span
+                className="subs-tab-count"
+                aria-label={`${count} ${count === 1 ? 'submission' : 'submissions'}`}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
-      <div className="subs-list">
-        {items.map((item) => (
-          <SubmissionCard item={item} key={item.id} />
-        ))}
+      <div
+        className="subs-panel"
+        id="subs-panel"
+        role="tabpanel"
+        aria-labelledby={`subs-tab-${selectedTab}`}
+      >
+        {visibleItems.length === 0 ? (
+          <p className="subs-tab-empty">{EMPTY_TAB_TEXT[selectedTab]}</p>
+        ) : (
+          <div className="subs-list">
+            {visibleItems.map((item) => (
+              <SubmissionCard
+                item={item}
+                key={item.id}
+                maker={user.login}
+                justUpdated={updatedId === item.id}
+                onUpdated={handleUpdated}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
       <p className="subs-foot">
-        Only approved themes show in the gallery. Pending and rejected files stay private to you
+        Only approved themes show in the gallery. Files that are not approved stay private to you
         and the reviewer.
       </p>
     </SubmissionsShell>
