@@ -116,19 +116,26 @@ function parseMeta(text: string): StoredThemeMeta | null {
   const ownerRaw = data.owner;
   let owner: StoredThemeOwner | undefined;
   if (typeof ownerRaw === 'object' && ownerRaw !== null && !Array.isArray(ownerRaw)) {
-    const candidate = ownerRaw as { provider?: unknown; id?: unknown; login?: unknown };
+    const candidate = ownerRaw as Record<string, unknown>;
+    const keys = Object.keys(candidate);
+    const strictShape =
+      keys.length === 3 && keys.every((key) => key === 'provider' || key === 'id' || key === 'login');
     if (
+      strictShape &&
       candidate.provider === 'github' &&
       typeof candidate.id === 'string' &&
-      /^\d+$/.test(candidate.id) &&
+      /^\d{1,30}$/.test(candidate.id) &&
       typeof candidate.login === 'string' &&
-      candidate.login.trim()
+      candidate.login.length > 0 &&
+      candidate.login.length <= 100 &&
+      candidate.login === candidate.login.trim() &&
+      !/[\u0000-\u001f\u007f]/.test(candidate.login)
     ) {
-      owner = { provider: 'github', id: candidate.id, login: candidate.login.trim() };
+      owner = { provider: 'github', id: candidate.id, login: candidate.login };
     }
   }
-  const kind: SubmissionKind | undefined =
-    data.kind === 'theme' || data.kind === 'extension' ? data.kind : undefined;
+  // Old metas without a kind are themes. Unknown values also read as theme.
+  const kind: SubmissionKind = data.kind === 'extension' ? 'extension' : 'theme';
   return {
     id,
     status: status as ThemeStatus,
@@ -143,7 +150,7 @@ function parseMeta(text: string): StoredThemeMeta | null {
       ? { theme: { name: theme.name, version: theme.version, base: theme.base } }
       : {}),
     ...(owner ? { owner } : {}),
-    ...(kind ? { kind } : {}),
+    kind,
     ...(typeof data.feedback === 'string' ? { feedback: data.feedback } : {}),
     ...(typeof data.feedbackAt === 'string' ? { feedbackAt: data.feedbackAt } : {}),
   };
@@ -236,7 +243,15 @@ export function createBlobThemeStore(blob: BlobApi, token: string): ThemeStore {
     },
 
     async deleteSubmission(id: string): Promise<void> {
-      await removeBlob([metaPath(id), themeFilePath(id)], { token });
+      // Remove the meta first, so the submission leaves every list at once.
+      // A status write that runs at the same time can fail or recreate the meta.
+      await removeBlob(metaPath(id), { token });
+      try {
+        await removeBlob(themeFilePath(id), { token });
+      } catch {
+        // A missing file is not an error. A failed cleanup leaves at most a
+        // private orphan file, which no route can reach without the meta.
+      }
     },
   };
 }

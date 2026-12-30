@@ -1,7 +1,8 @@
 import { jsonResponse } from '../src/lib/apiResponse.js';
 import { MAX_THEME_FILE_BYTES, isPlainText, parseThemeFile } from '../src/lib/themeFile.js';
 import { isThemeFileName, validateSubmitFields } from '../src/lib/submitValidation.js';
-import { getSession, resolveSessionSecret } from '../src/lib/session.js';
+import { hasSameOrigin, resolveAuthBaseUrl } from '../src/lib/githubAuth.js';
+import { getSession, resolveSessionSecret, type SessionDeps } from '../src/lib/session.js';
 import {
   resolveThemeStore,
   type StoredThemeMeta,
@@ -17,8 +18,9 @@ export const MAX_DAILY_SUBMISSIONS = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_FILE_NAME_LENGTH = 120;
 
-type SubmitDependencies = ThemeStoreDeps & {
-  now?: () => Date;
+type SubmitDependencies = ThemeStoreDeps & SessionDeps & {
+  /** AUTH_BASE_URL override for tests. */
+  baseUrl?: string | null;
   makeId?: () => string;
 };
 
@@ -89,6 +91,16 @@ export async function handleSubmit(request: Request, deps: SubmitDependencies = 
   if (!session) {
     return jsonResponse(401, { ok: false, error: 'Sign in with GitHub to submit a theme.' });
   }
+  const baseUrl = resolveAuthBaseUrl(request, deps.baseUrl);
+  if (!baseUrl) {
+    return jsonResponse(503, {
+      ok: false,
+      error: 'Uploads are not set up on this server yet. Nothing was sent.',
+    });
+  }
+  if (!hasSameOrigin(request, baseUrl)) {
+    return jsonResponse(403, { ok: false, error: 'Submit must come from this site.' });
+  }
 
   const contentType = request.headers.get('content-type') ?? '';
   if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
@@ -107,6 +119,47 @@ export async function handleSubmit(request: Request, deps: SubmitDependencies = 
         error: 'The request is too large. Theme files must stay under 64 KB.',
       });
     }
+  }
+
+  const store = resolveThemeStore(deps);
+  if (!store) {
+    return jsonResponse(503, {
+      ok: false,
+      error: 'Uploads are not set up on this server yet. Nothing was sent.',
+    });
+  }
+  const now = (deps.now ?? (() => new Date()))();
+  try {
+    // Quota is best effort: listMetas() and createSubmission() are not one
+    // atomic step, so two parallel submits from one account can both pass.
+    // The quota is checked here, before the body is read and the file is parsed.
+    const metas = await store.listMetas();
+    const mine = metas.filter((meta) => meta.owner?.id === session.uid);
+    const pending = mine.filter((meta) => meta.status === 'pending').length;
+    if (pending >= MAX_PENDING_SUBMISSIONS) {
+      return jsonResponse(429, {
+        ok: false,
+        error: `You already have ${MAX_PENDING_SUBMISSIONS} themes waiting for review. Wait for a review before you send another.`,
+      });
+    }
+    const cutoff = now.getTime() - DAY_MS;
+    const recent = mine.filter((meta) => {
+      const time = Date.parse(meta.uploadedAt);
+      return Number.isFinite(time) && time >= cutoff;
+    }).length;
+    if (recent >= MAX_DAILY_SUBMISSIONS) {
+      return jsonResponse(429, {
+        ok: false,
+        error: `You can send at most ${MAX_DAILY_SUBMISSIONS} themes in 24 hours. Try again later.`,
+      });
+    }
+  } catch (error) {
+    // If the blob list fails, nothing is parsed or stored and the user gets 502.
+    console.error('[submit] quota check failed:', storageErrorMessage(error));
+    return jsonResponse(502, {
+      ok: false,
+      error: 'The theme could not be stored right now. Try again in a moment.',
+    });
   }
 
   const body = await readBodyWithLimit(request, MAX_REQUEST_BYTES);
@@ -190,43 +243,6 @@ export async function handleSubmit(request: Request, deps: SubmitDependencies = 
       ok: false,
       error: 'The theme file was not accepted. Fix the listed problems and send it again.',
       fileErrors: parsed.errors,
-    });
-  }
-
-  const store = resolveThemeStore(deps);
-  if (!store) {
-    return jsonResponse(503, {
-      ok: false,
-      error: 'Uploads are not set up on this server yet. Nothing was sent.',
-    });
-  }
-  const now = (deps.now ?? (() => new Date()))();
-  try {
-    const metas = await store.listMetas();
-    const mine = metas.filter((meta) => meta.owner?.id === session.uid);
-    const pending = mine.filter((meta) => meta.status === 'pending').length;
-    if (pending >= MAX_PENDING_SUBMISSIONS) {
-      return jsonResponse(429, {
-        ok: false,
-        error: `You already have ${MAX_PENDING_SUBMISSIONS} themes waiting for review. Wait for a review before you send another.`,
-      });
-    }
-    const cutoff = now.getTime() - DAY_MS;
-    const recent = mine.filter((meta) => {
-      const time = Date.parse(meta.uploadedAt);
-      return Number.isFinite(time) && time >= cutoff;
-    }).length;
-    if (recent >= MAX_DAILY_SUBMISSIONS) {
-      return jsonResponse(429, {
-        ok: false,
-        error: `You can send at most ${MAX_DAILY_SUBMISSIONS} themes in 24 hours. Try again later.`,
-      });
-    }
-  } catch (error) {
-    console.error('[submit] quota check failed:', storageErrorMessage(error));
-    return jsonResponse(502, {
-      ok: false,
-      error: 'The theme could not be stored right now. Try again in a moment.',
     });
   }
 
