@@ -1,31 +1,9 @@
 import { jsonResponse } from '../../src/lib/apiResponse.js';
-import { SUBMIT_TAGS, type ThemeTag } from '../../src/data/themes.js';
+import { toAccountSubmission } from '../../src/lib/accountResponse.js';
 import { getSession, resolveSessionSecret, type SessionDeps } from '../../src/lib/session.js';
-import {
-  resolveThemeStore,
-  type StoredThemeMeta,
-  type ThemeStoreDeps,
-} from '../../src/lib/themeStore.js';
+import { resolveThemeStore, type ThemeStoreDeps } from '../../src/lib/themeStore.js';
 
 export type AccountDeps = ThemeStoreDeps & SessionDeps;
-
-function toAccountSubmission(meta: StoredThemeMeta) {
-  const tags = meta.tags.filter((tag): tag is ThemeTag => (SUBMIT_TAGS as readonly string[]).includes(tag));
-  return {
-    id: meta.id,
-    kind: meta.kind ?? 'theme',
-    themeName: meta.themeName,
-    status: meta.status,
-    uploadedAt: meta.uploadedAt,
-    tags,
-    ...(typeof meta.fileName === 'string' ? { fileName: meta.fileName } : {}),
-    ...(typeof meta.fileSize === 'number' ? { fileSize: meta.fileSize } : {}),
-    ...(typeof meta.feedback === 'string' && meta.feedback ? { feedback: meta.feedback } : {}),
-    ...(typeof meta.feedbackAt === 'string' && meta.feedbackAt ? { feedbackAt: meta.feedbackAt } : {}),
-    downloadUrl: `/api/themes/${meta.id}/file`,
-    ...(meta.status === 'approved' ? { galleryUrl: '/' } : {}),
-  };
-}
 
 /** List the signed-in user's own submissions, newest first, without file bodies. */
 export async function GET(request: Request, deps: AccountDeps = {}): Promise<Response> {

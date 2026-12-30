@@ -13,3 +13,10 @@ export function jsonResponse(
     },
   });
 }
+
+/** Safe error name for server logs; never logs tokens or blob contents. */
+export function storageErrorMessage(error: unknown): string {
+  return typeof error === 'object' && error !== null && typeof (error as { name?: unknown }).name === 'string'
+    ? (error as { name: string }).name
+    : 'UnknownError';
+}
