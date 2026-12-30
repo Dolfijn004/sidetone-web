@@ -1,0 +1,140 @@
+/* Submissions tabs and inline update form. Kept apart from styles.css. */
+
+.subs-tabs {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.subs-tab {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 10px 14px;
+  border-radius: 8px 8px 0 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.subs-tab:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.subs-tab[aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--primary);
+}
+
+.subs-tab-count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.subs-tab[aria-selected='true'] .subs-tab-count {
+  background: var(--primary-soft);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+
+.subs-panel {
+  width: 100%;
+}
+
+.subs-tab-empty {
+  color: var(--muted);
+  font-size: 14px;
+  padding: 8px 0;
+}
+
+.submission-updated {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 14px;
+}
+
+.update-form {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.update-form-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.update-form-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.update-form-note {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.update-file-input {
+  padding: 9px 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.update-file-input::file-selector-button {
+  margin-right: 12px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.update-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 900px), (pointer: coarse) {
+  .subs-tab {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 720px) {
+  .subs-tab {
+    padding: 10px 10px;
+  }
+
+  .update-form-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
