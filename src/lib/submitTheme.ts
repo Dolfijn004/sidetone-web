@@ -16,6 +16,17 @@ export type SubmitResult = {
 
 export type SubmitTheme = (submission: ThemeSubmission) => Promise<SubmitResult>;
 
+/** A failed submit, with the HTTP status so the form can spot an expired session. */
+export class SubmitRequestError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'SubmitRequestError';
+    this.status = status;
+  }
+}
+
 const UNREACHABLE_MESSAGE =
   'The upload server could not be reached. Check your connection and try again.';
 const OFFLINE_MESSAGE =
@@ -46,26 +57,29 @@ export const submitTheme: SubmitTheme = async (submission) => {
   try {
     response = await fetch('/api/submit', { method: 'POST', body });
   } catch {
-    throw new Error(UNREACHABLE_MESSAGE);
+    throw new SubmitRequestError(UNREACHABLE_MESSAGE, 0);
   }
 
   const contentType = response.headers.get('content-type') ?? '';
   if (!contentType.toLowerCase().includes('application/json')) {
-    throw new Error(response.status === 404 || response.ok ? OFFLINE_MESSAGE : GENERIC_MESSAGE);
+    throw new SubmitRequestError(
+      response.status === 404 || response.ok ? OFFLINE_MESSAGE : GENERIC_MESSAGE,
+      response.status,
+    );
   }
 
   let data: unknown;
   try {
     data = await response.json();
   } catch {
-    throw new Error(GENERIC_MESSAGE);
+    throw new SubmitRequestError(GENERIC_MESSAGE, response.status);
   }
 
   if (!response.ok) {
-    throw new Error(errorFromBody(data) ?? GENERIC_MESSAGE);
+    throw new SubmitRequestError(errorFromBody(data) ?? GENERIC_MESSAGE, response.status);
   }
   if (typeof data !== 'object' || data === null || (data as { ok?: unknown }).ok !== true) {
-    throw new Error(GENERIC_MESSAGE);
+    throw new SubmitRequestError(GENERIC_MESSAGE, response.status);
   }
   return { ok: true };
 };
