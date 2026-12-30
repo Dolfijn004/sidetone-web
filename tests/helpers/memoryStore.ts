@@ -40,4 +40,14 @@ export class MemoryThemeStore implements ThemeStore {
     if (!stream) return null;
     return { stream, size: new TextEncoder().encode(content).byteLength };
   }
+
+  async createSubmission(id: string, meta: StoredThemeMeta, fileText: string): Promise<void> {
+    this.files.set(id, fileText);
+    this.metas.set(id, JSON.parse(JSON.stringify(meta)) as StoredThemeMeta);
+  }
+
+  async deleteSubmission(id: string): Promise<void> {
+    this.metas.delete(id);
+    this.files.delete(id);
+  }
 }

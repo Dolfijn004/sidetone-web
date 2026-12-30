@@ -1,38 +1,26 @@
-import { del, put } from '@vercel/blob';
+import { jsonResponse } from '../src/lib/apiResponse.js';
 import { MAX_THEME_FILE_BYTES, isPlainText, parseThemeFile } from '../src/lib/themeFile.js';
 import { isThemeFileName, validateSubmitFields } from '../src/lib/submitValidation.js';
+import { getSession, resolveSessionSecret } from '../src/lib/session.js';
+import {
+  resolveThemeStore,
+  type StoredThemeMeta,
+  type ThemeStoreDeps,
+} from '../src/lib/themeStore.js';
 import type { ThemeTag } from '../src/data/themes.js';
 
 /** Largest request body the endpoint reads, including form overhead. */
 export const MAX_REQUEST_BYTES = 128 * 1024;
+/** Per-account limits, checked against the stored submissions of that GitHub id. */
+export const MAX_PENDING_SUBMISSIONS = 5;
+export const MAX_DAILY_SUBMISSIONS = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_FILE_NAME_LENGTH = 120;
-const TOKEN_ENV = 'BLOB_READ_WRITE_TOKEN';
 
-type SubmitDependencies = {
-  /** Storage writer. Tests pass a fake; production uses `put` from @vercel/blob. */
-  put?: typeof put;
-  /** Storage deleter, used to clean up a partial write. */
-  del?: typeof del;
-  /** Token override. `undefined` reads process.env; `null` or a blank string simulates no token. */
-  token?: string | null;
+type SubmitDependencies = ThemeStoreDeps & {
   now?: () => Date;
   makeId?: () => string;
 };
-
-function jsonResponse(
-  status: number,
-  payload: Record<string, unknown>,
-  extraHeaders: Record<string, string> = {},
-): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-      ...extraHeaders,
-    },
-  });
-}
 
 function methodNotAllowed(): Response {
   return jsonResponse(405, { ok: false, error: 'Use POST to submit a theme.' }, { allow: 'POST' });
@@ -91,6 +79,17 @@ function storageErrorMessage(error: unknown): string {
 }
 
 export async function handleSubmit(request: Request, deps: SubmitDependencies = {}): Promise<Response> {
+  if (!resolveSessionSecret(deps)) {
+    return jsonResponse(503, {
+      ok: false,
+      error: 'Uploads are not set up on this server yet. Nothing was sent.',
+    });
+  }
+  const session = getSession(request, deps);
+  if (!session) {
+    return jsonResponse(401, { ok: false, error: 'Sign in with GitHub to submit a theme.' });
+  }
+
   const contentType = request.headers.get('content-type') ?? '';
   if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
     return jsonResponse(415, {
@@ -137,7 +136,8 @@ export async function handleSubmit(request: Request, deps: SubmitDependencies = 
     return typeof value === 'string' ? value : '';
   };
   const themeName = textField('themeName').trim();
-  const maker = textField('maker').trim();
+  // Made by is locked to the GitHub account. A maker field in the form is ignored.
+  const maker = session.login;
   const description = textField('description').trim();
   const rawTags = form.getAll('tags');
   const tagsAreStrings = rawTags.every((entry): entry is string => typeof entry === 'string');
@@ -193,21 +193,50 @@ export async function handleSubmit(request: Request, deps: SubmitDependencies = 
     });
   }
 
-  const token = deps.token !== undefined ? deps.token : process.env[TOKEN_ENV];
-  if (!token) {
+  const store = resolveThemeStore(deps);
+  if (!store) {
     return jsonResponse(503, {
       ok: false,
       error: 'Uploads are not set up on this server yet. Nothing was sent.',
     });
   }
+  const now = (deps.now ?? (() => new Date()))();
+  try {
+    const metas = await store.listMetas();
+    const mine = metas.filter((meta) => meta.owner?.id === session.uid);
+    const pending = mine.filter((meta) => meta.status === 'pending').length;
+    if (pending >= MAX_PENDING_SUBMISSIONS) {
+      return jsonResponse(429, {
+        ok: false,
+        error: `You already have ${MAX_PENDING_SUBMISSIONS} themes waiting for review. Wait for a review before you send another.`,
+      });
+    }
+    const cutoff = now.getTime() - DAY_MS;
+    const recent = mine.filter((meta) => {
+      const time = Date.parse(meta.uploadedAt);
+      return Number.isFinite(time) && time >= cutoff;
+    }).length;
+    if (recent >= MAX_DAILY_SUBMISSIONS) {
+      return jsonResponse(429, {
+        ok: false,
+        error: `You can send at most ${MAX_DAILY_SUBMISSIONS} themes in 24 hours. Try again later.`,
+      });
+    }
+  } catch (error) {
+    console.error('[submit] quota check failed:', storageErrorMessage(error));
+    return jsonResponse(502, {
+      ok: false,
+      error: 'The theme could not be stored right now. Try again in a moment.',
+    });
+  }
 
   const id = (deps.makeId ?? randomId)();
-  const now = (deps.now ?? (() => new Date()))();
-  const basePath = `submissions/${id}`;
-  const meta = {
+  const meta: StoredThemeMeta = {
     id,
     status: 'pending',
     uploadedAt: now.toISOString(),
+    owner: { provider: 'github', id: session.uid, login: session.login },
+    kind: 'theme',
     themeName,
     maker,
     ...(description ? { description } : {}),
@@ -221,24 +250,10 @@ export async function handleSubmit(request: Request, deps: SubmitDependencies = 
     },
   };
 
-  const writeBlob = deps.put ?? put;
-  const removeBlob = deps.del ?? del;
   try {
-    await writeBlob(`${basePath}/theme.sbtheme`, rawText, {
-      access: 'private',
-      addRandomSuffix: false,
-      contentType: 'application/json',
-      token,
-    });
-    await writeBlob(`${basePath}/meta.json`, JSON.stringify(meta, null, 2), {
-      access: 'private',
-      addRandomSuffix: false,
-      contentType: 'application/json',
-      token,
-    });
+    await store.createSubmission(id, meta, rawText);
   } catch (error) {
     console.error('[submit] storage failed:', storageErrorMessage(error));
-    await removeBlob(`${basePath}/theme.sbtheme`, { token }).catch(() => undefined);
     return jsonResponse(502, {
       ok: false,
       error: 'The theme could not be stored right now. Try again in a moment.',
@@ -248,8 +263,8 @@ export async function handleSubmit(request: Request, deps: SubmitDependencies = 
   return jsonResponse(201, { ok: true });
 }
 
-export async function POST(request: Request): Promise<Response> {
-  return handleSubmit(request);
+export async function POST(request: Request, deps: SubmitDependencies = {}): Promise<Response> {
+  return handleSubmit(request, deps);
 }
 
 export async function GET(): Promise<Response> {

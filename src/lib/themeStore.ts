@@ -1,7 +1,16 @@
-import { get, list, put } from '@vercel/blob';
+import { del, get, list, put } from '@vercel/blob';
 import type { ThemeTag } from '../data/themes.js';
 
 export type ThemeStatus = 'pending' | 'approved' | 'rejected';
+
+export type StoredThemeOwner = {
+  provider: 'github';
+  /** GitHub numeric id, stored as a string. This is the identity key. */
+  id: string;
+  login: string;
+};
+
+export type SubmissionKind = 'theme' | 'extension';
 
 export type StoredThemeMeta = {
   id: string;
@@ -18,6 +27,12 @@ export type StoredThemeMeta = {
     version: number;
     base: string;
   };
+  /** Owner from the signed session at upload. Missing on old submissions. */
+  owner?: StoredThemeOwner;
+  kind?: SubmissionKind;
+  /** One plain-text reviewer message, kept until the reviewer removes it. */
+  feedback?: string;
+  feedbackAt?: string;
 };
 
 export type StoredThemeFile = {
@@ -30,12 +45,17 @@ export interface ThemeStore {
   readMeta(id: string): Promise<StoredThemeMeta | null>;
   writeMeta(meta: StoredThemeMeta): Promise<void>;
   readFile(id: string): Promise<StoredThemeFile | null>;
+  /** Store a new submission: the theme file first, then its meta. Cleans up on failure. */
+  createSubmission(id: string, meta: StoredThemeMeta, fileText: string): Promise<void>;
+  /** Remove the meta and the theme file of one submission. */
+  deleteSubmission(id: string): Promise<void>;
 }
 
 export type BlobApi = {
   list: typeof list;
   get: typeof get;
   put: typeof put;
+  del?: typeof del;
 };
 
 export type ThemeStoreDeps = {
@@ -93,6 +113,22 @@ function parseMeta(text: string): StoredThemeMeta | null {
     typeof data.theme === 'object' && data.theme !== null && !Array.isArray(data.theme)
       ? (data.theme as { name?: unknown; version?: unknown; base?: unknown })
       : null;
+  const ownerRaw = data.owner;
+  let owner: StoredThemeOwner | undefined;
+  if (typeof ownerRaw === 'object' && ownerRaw !== null && !Array.isArray(ownerRaw)) {
+    const candidate = ownerRaw as { provider?: unknown; id?: unknown; login?: unknown };
+    if (
+      candidate.provider === 'github' &&
+      typeof candidate.id === 'string' &&
+      /^\d+$/.test(candidate.id) &&
+      typeof candidate.login === 'string' &&
+      candidate.login.trim()
+    ) {
+      owner = { provider: 'github', id: candidate.id, login: candidate.login.trim() };
+    }
+  }
+  const kind: SubmissionKind | undefined =
+    data.kind === 'theme' || data.kind === 'extension' ? data.kind : undefined;
   return {
     id,
     status: status as ThemeStatus,
@@ -106,6 +142,10 @@ function parseMeta(text: string): StoredThemeMeta | null {
     ...(theme && typeof theme.name === 'string' && typeof theme.version === 'number' && typeof theme.base === 'string'
       ? { theme: { name: theme.name, version: theme.version, base: theme.base } }
       : {}),
+    ...(owner ? { owner } : {}),
+    ...(kind ? { kind } : {}),
+    ...(typeof data.feedback === 'string' ? { feedback: data.feedback } : {}),
+    ...(typeof data.feedbackAt === 'string' ? { feedbackAt: data.feedbackAt } : {}),
   };
 }
 
@@ -127,6 +167,7 @@ function newestFirst(a: StoredThemeMeta, b: StoredThemeMeta): number {
 }
 
 export function createBlobThemeStore(blob: BlobApi, token: string): ThemeStore {
+  const removeBlob = blob.del ?? del;
   const readMeta = async (id: string): Promise<StoredThemeMeta | null> => {
     const text = await readText(metaPath(id), blob.get, token);
     if (text === null) return null;
@@ -173,6 +214,30 @@ export function createBlobThemeStore(blob: BlobApi, token: string): ThemeStore {
       if (!result || result.statusCode !== 200 || !result.stream) return null;
       return { stream: result.stream, size: result.blob.size };
     },
+
+    async createSubmission(id: string, meta: StoredThemeMeta, fileText: string): Promise<void> {
+      await blob.put(themeFilePath(id), fileText, {
+        access: 'private',
+        addRandomSuffix: false,
+        contentType: 'application/json',
+        token,
+      });
+      try {
+        await blob.put(metaPath(id), JSON.stringify(meta, null, 2), {
+          access: 'private',
+          addRandomSuffix: false,
+          contentType: 'application/json',
+          token,
+        });
+      } catch (error) {
+        await removeBlob(themeFilePath(id), { token }).catch(() => undefined);
+        throw error;
+      }
+    },
+
+    async deleteSubmission(id: string): Promise<void> {
+      await removeBlob([metaPath(id), themeFilePath(id)], { token });
+    },
   };
 }
 
@@ -186,6 +251,7 @@ export function resolveThemeStore(deps: ThemeStoreDeps = {}): ThemeStore | null 
       list: deps.blob?.list ?? list,
       get: deps.blob?.get ?? get,
       put: deps.blob?.put ?? put,
+      del: deps.blob?.del ?? del,
     },
     token,
   );

@@ -1,9 +1,12 @@
 import { jsonResponse } from '../../../src/lib/apiResponse.js';
+import { getSession, type SessionDeps } from '../../../src/lib/session.js';
 import {
   isSubmissionId,
   resolveThemeStore,
   type ThemeStoreDeps,
 } from '../../../src/lib/themeStore.js';
+
+export type ThemeFileDeps = ThemeStoreDeps & SessionDeps;
 
 function idFromRequest(request: Request): string {
   const parts = new URL(request.url).pathname.split('/').filter(Boolean);
@@ -31,7 +34,7 @@ function notFound(): Response {
   return jsonResponse(404, { ok: false, error: 'Theme not found.' });
 }
 
-export async function GET(request: Request, deps: ThemeStoreDeps = {}): Promise<Response> {
+export async function GET(request: Request, deps: ThemeFileDeps = {}): Promise<Response> {
   if (request.method !== 'GET') {
     return jsonResponse(405, { ok: false, error: 'Use GET to download a theme.' }, { allow: 'GET' });
   }
@@ -44,7 +47,13 @@ export async function GET(request: Request, deps: ThemeStoreDeps = {}): Promise<
   }
   try {
     const meta = await store.readMeta(id);
-    if (!meta || meta.status !== 'approved') return notFound();
+    if (!meta) return notFound();
+    if (meta.status !== 'approved') {
+      // Approved files are public. Pending and rejected files open for the owner only.
+      // Everyone else gets the same 404 as an unknown id, so ids cannot be probed.
+      const session = getSession(request, deps);
+      if (!session || meta.owner?.id !== session.uid) return notFound();
+    }
     const file = await store.readFile(id);
     if (!file) return notFound();
     return new Response(file.stream, {

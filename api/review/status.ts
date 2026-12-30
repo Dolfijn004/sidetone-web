@@ -1,11 +1,21 @@
 import { jsonResponse } from '../../src/lib/apiResponse.js';
 import { checkReviewKey } from '../../src/lib/reviewAuth.js';
-import { isSubmissionId, resolveThemeStore, type ThemeStatus } from '../../src/lib/themeStore.js';
+import { normalizeFeedback } from '../../src/lib/reviewFeedback.js';
+import {
+  isSubmissionId,
+  resolveThemeStore,
+  type StoredThemeMeta,
+  type ThemeStatus,
+} from '../../src/lib/themeStore.js';
 import type { ReviewDeps } from './list.js';
 
 const STATUSES: readonly ThemeStatus[] = ['pending', 'approved', 'rejected'];
 
-export async function POST(request: Request, deps: ReviewDeps = {}): Promise<Response> {
+export type ReviewStatusDeps = ReviewDeps & {
+  now?: () => Date;
+};
+
+export async function POST(request: Request, deps: ReviewStatusDeps = {}): Promise<Response> {
   if (request.method !== 'POST') {
     return jsonResponse(405, { ok: false, error: 'Use POST to change a status.' }, { allow: 'POST' });
   }
@@ -29,6 +39,18 @@ export async function POST(request: Request, deps: ReviewDeps = {}): Promise<Res
     return jsonResponse(400, { ok: false, error: '"status" must be pending, approved or rejected.' });
   }
 
+  // Feedback is optional in the body. Omitted keeps the stored feedback.
+  // An empty string removes it. Any other value must be valid plain text.
+  const hasFeedback = Object.prototype.hasOwnProperty.call(body, 'feedback');
+  let nextFeedback: string | null = null;
+  if (hasFeedback) {
+    const result = normalizeFeedback((body as { feedback?: unknown }).feedback);
+    if (!result.ok) {
+      return jsonResponse(400, { ok: false, error: result.error, fields: { feedback: result.error } });
+    }
+    nextFeedback = result.value;
+  }
+
   const store = resolveThemeStore(deps);
   if (!store) {
     return jsonResponse(503, { ok: false, error: 'Theme review is not available on this server yet.' });
@@ -38,7 +60,16 @@ export async function POST(request: Request, deps: ReviewDeps = {}): Promise<Res
     if (!meta) {
       return jsonResponse(404, { ok: false, error: 'Submission not found.' });
     }
-    const updated = { ...meta, status: status as ThemeStatus };
+    const updated: StoredThemeMeta = { ...meta, status: status as ThemeStatus };
+    if (hasFeedback) {
+      if (nextFeedback === null) {
+        delete updated.feedback;
+        delete updated.feedbackAt;
+      } else {
+        updated.feedback = nextFeedback;
+        updated.feedbackAt = (deps.now ?? (() => new Date()))().toISOString();
+      }
+    }
     await store.writeMeta(updated);
     return jsonResponse(200, updated);
   } catch (error) {
