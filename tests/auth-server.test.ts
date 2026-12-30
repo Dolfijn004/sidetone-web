@@ -1,9 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GET as LOGIN } from '../api/auth/login.ts';
-import { GET as CALLBACK } from '../api/auth/callback.ts';
-import { POST as LOGOUT } from '../api/auth/logout.ts';
-import { GET as ME } from '../api/auth/me.ts';
+import { readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { GET as AUTH_GET, POST as AUTH_POST } from '../api/auth/[...path].ts';
+import {
+  handleLogin as LOGIN,
+  handleCallback as CALLBACK,
+  handleLogout as LOGOUT,
+  handleMe as ME,
+} from '../src/lib/authHandlers.ts';
 import { SESSION_COOKIE, STATE_COOKIE, parseCookies, verifySessionToken } from '../src/lib/session.ts';
 import {
   codeChallenge,
@@ -506,4 +511,115 @@ test('logout clears the session cookie, needs Origin and AUTH_BASE_URL, and omit
   const wrongMethod = await LOGOUT(new Request(`${BASE}/api/auth/logout`), deps());
   assert.equal(wrongMethod.status, 405);
   assert.equal(wrongMethod.headers.get('allow'), 'POST');
+});
+
+test('the auth catch-all function serves login, callback, me and logout on the same URLs', async () => {
+  const login = await AUTH_GET(new Request(`${BASE}/api/auth/login?returnTo=/submit`), deps());
+  assert.equal(login.status, 302);
+  const stateCookie = login.headers.getSetCookie()[0]?.split(';')[0] ?? '';
+  const state = new URL(login.headers.get('location') ?? '').searchParams.get('state') ?? '';
+  assert.ok(stateCookie.startsWith(`${STATE_COOKIE}=`));
+  assert.ok(state);
+
+  const callback = await AUTH_GET(
+    new Request(`${BASE}/api/auth/callback?code=gh-code&state=${state}`, {
+      headers: { cookie: stateCookie },
+    }),
+    deps(),
+  );
+  assert.equal(callback.status, 302);
+  assert.equal(callback.headers.get('location'), `${BASE}/submit`);
+  const sessionCookie = callback.headers
+    .getSetCookie()
+    .find((value) => value.startsWith(`${SESSION_COOKIE}=`))
+    ?.split(';')[0];
+  assert.ok(sessionCookie);
+
+  const me = await AUTH_GET(
+    new Request(`${BASE}/api/auth/me`, { headers: { cookie: sessionCookie } }),
+    { sessionSecret: SECRET, baseUrl: BASE, now: () => NOW },
+  );
+  assert.equal(me.status, 200);
+  assert.deepEqual(await me.json(), {
+    user: { id: '1234567', login: 'jason', avatar: 'https://avatars.example/jason.png' },
+  });
+
+  const logout = await AUTH_POST(
+    new Request(`${BASE}/api/auth/logout`, { method: 'POST', headers: { origin: BASE } }),
+    deps(),
+  );
+  assert.equal(logout.status, 200);
+  assert.deepEqual(await logout.json(), { ok: true });
+  assert.ok(
+    logout.headers
+      .getSetCookie()
+      .some((value) => value.startsWith(`${SESSION_COOKIE}=`) && value.includes('Max-Age=0')),
+  );
+});
+
+test('unknown auth subpaths get 404 and each known path keeps its handler method rules', async () => {
+  for (const path of [
+    '/api/auth',
+    '/api/auth/',
+    '/api/auth/unknown',
+    '/api/auth/login/extra',
+    '/api/auth/login%2Fextra',
+    '/api/auth/%E0%A4%A',
+    '/api/auth/LOGIN',
+  ]) {
+    for (const [method, call] of [
+      ['GET', AUTH_GET],
+      ['POST', AUTH_POST],
+    ] as const) {
+      const response = await call(new Request(`${BASE}${path}`, { method }), deps());
+      assert.equal(response.status, 404, `${method} ${path}`);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await response.json(), { ok: false, error: 'Not found.' });
+    }
+  }
+
+  const wrongLoginMethod = await AUTH_POST(new Request(`${BASE}/api/auth/login`, { method: 'POST' }), deps());
+  assert.equal(wrongLoginMethod.status, 405);
+  assert.equal(wrongLoginMethod.headers.get('allow'), 'GET');
+  assert.equal((await wrongLoginMethod.json()).error, 'Use GET to sign in.');
+
+  const wrongCallbackMethod = await AUTH_POST(
+    new Request(`${BASE}/api/auth/callback`, { method: 'POST' }),
+    deps(),
+  );
+  assert.equal(wrongCallbackMethod.status, 405);
+  assert.equal(wrongCallbackMethod.headers.get('allow'), 'GET');
+  assert.match(clearedStateCookie(wrongCallbackMethod) ?? '', /Max-Age=0/);
+
+  const wrongLogoutMethod = await AUTH_GET(new Request(`${BASE}/api/auth/logout`), deps());
+  assert.equal(wrongLogoutMethod.status, 405);
+  assert.equal(wrongLogoutMethod.headers.get('allow'), 'POST');
+  assert.equal((await wrongLogoutMethod.json()).error, 'Use POST to sign out.');
+
+  const wrongMeMethod = await AUTH_POST(new Request(`${BASE}/api/auth/me`, { method: 'POST' }), {
+    sessionSecret: SECRET,
+    baseUrl: BASE,
+    now: () => NOW,
+  });
+  assert.equal(wrongMeMethod.status, 405);
+  assert.equal(wrongMeMethod.headers.get('allow'), 'GET');
+});
+
+test('the api folder has one auth function and stays within the Vercel Hobby function limit', () => {
+  const apiRoot = fileURLToPath(new URL('../api', import.meta.url));
+  const walk = (dir: string, prefix = ''): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      return entry.isDirectory() ? walk(`${dir}/${entry.name}`, path) : [path];
+    });
+  const files = walk(apiRoot).sort();
+  assert.ok(files.length <= 12, `found ${files.length} Serverless Functions under api/`);
+  assert.deepEqual(
+    files.filter((file) => file.startsWith('auth/')),
+    ['auth/[...path].ts'],
+    'all auth routes share one catch-all function',
+  );
+  for (const old of ['auth/login.ts', 'auth/callback.ts', 'auth/logout.ts', 'auth/me.ts']) {
+    assert.equal(files.includes(old), false, `${old} must stay deleted`);
+  }
 });
