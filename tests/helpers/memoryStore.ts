@@ -33,8 +33,8 @@ export class MemoryThemeStore implements ThemeStore {
     this.metas.set(meta.id, JSON.parse(JSON.stringify(meta)));
   }
 
-  async readFile(id: string): Promise<StoredThemeFile | null> {
-    const content = this.files.get(id);
+  async readFile(meta: Pick<StoredThemeMeta, 'id'>): Promise<StoredThemeFile | null> {
+    const content = this.files.get(meta.id);
     if (content === undefined) return null;
     const stream = new Response(content).body;
     if (!stream) return null;
@@ -44,6 +44,16 @@ export class MemoryThemeStore implements ThemeStore {
   async createSubmission(id: string, meta: StoredThemeMeta, fileText: string): Promise<void> {
     this.files.set(id, fileText);
     this.metas.set(id, JSON.parse(JSON.stringify(meta)) as StoredThemeMeta);
+  }
+
+  async replaceSubmission(
+    _previous: StoredThemeMeta,
+    meta: StoredThemeMeta,
+    fileText: string,
+  ): Promise<StoredThemeMeta> {
+    this.files.set(meta.id, fileText);
+    this.metas.set(meta.id, JSON.parse(JSON.stringify(meta)) as StoredThemeMeta);
+    return JSON.parse(JSON.stringify(meta)) as StoredThemeMeta;
   }
 
   async deleteSubmission(id: string): Promise<void> {
