@@ -353,7 +353,7 @@ test('the blob store reads private blobs directly and overwrites meta.json in pl
   const metas = await store.listMetas();
   assert.equal(metas.length, 1);
   assert.equal(metas[0].id, APPROVED_ID);
-  const file = await store.readFile(APPROVED_ID);
+  const file = await store.readFile(metas[0]);
   assert.equal(await new Response(file?.stream).text(), '{"format":"sidetone-theme"}');
 
   await store.writeMeta({ ...storedMeta, status: 'approved' });
