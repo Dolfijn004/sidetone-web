@@ -1,26 +1,40 @@
 import { SUBMIT_TAGS, type ThemeTag } from '../data/themes';
+import type { AccountSubmission, SubmissionStatus } from './accountTypes';
 
-export type SubmissionStatus = 'pending' | 'approved' | 'rejected';
-
-/** One own submission from `GET /api/account/submissions`. */
-export type AccountSubmission = {
-  id: string;
-  kind: 'theme' | 'extension';
-  themeName: string;
-  status: SubmissionStatus;
-  uploadedAt: string;
-  tags: ThemeTag[];
-  fileName?: string;
-  fileSize?: number;
-  feedback?: string;
-  feedbackAt?: string;
-  downloadUrl: string;
-  /** Only set for approved submissions. */
-  galleryUrl?: string;
-};
+export type { AccountSubmission, SubmissionStatus } from './accountTypes';
 
 const STATUSES: readonly SubmissionStatus[] = ['pending', 'approved', 'rejected'];
 const TAG_SET = new Set<string>(SUBMIT_TAGS);
+
+/** Tabs on the Submissions page. The API status for "Needs changes" stays `rejected`. */
+export const SUBMISSION_TABS: readonly { status: SubmissionStatus; label: string }[] = [
+  { status: 'pending', label: 'Pending' },
+  { status: 'approved', label: 'Approved' },
+  { status: 'rejected', label: 'Needs changes' },
+];
+
+export function submissionCounts(items: readonly AccountSubmission[]): Record<SubmissionStatus, number> {
+  const counts: Record<SubmissionStatus, number> = { pending: 0, approved: 0, rejected: 0 };
+  for (const item of items) counts[item.status] += 1;
+  return counts;
+}
+
+/** Default tab: Pending, or the first non-empty tab in tab order when Pending is empty. */
+export function defaultSubmissionTab(items: readonly AccountSubmission[]): SubmissionStatus {
+  const counts = submissionCounts(items);
+  if (counts.pending > 0) return 'pending';
+  if (counts.approved > 0) return 'approved';
+  if (counts.rejected > 0) return 'rejected';
+  return 'pending';
+}
+
+/** Replace one item after a successful in-place update, keeping the list order. */
+export function replaceAccountSubmission(
+  items: readonly AccountSubmission[],
+  updated: AccountSubmission,
+): AccountSubmission[] {
+  return items.map((item) => (item.id === updated.id ? updated : item));
+}
 
 export class AccountApiError extends Error {
   status: number;
@@ -71,6 +85,7 @@ export function parseAccountSubmissions(data: unknown): AccountSubmission[] {
       status: status as SubmissionStatus,
       uploadedAt,
       tags,
+      ...(typeof entry.description === 'string' && entry.description ? { description: entry.description } : {}),
       ...(typeof entry.fileName === 'string' && entry.fileName ? { fileName: entry.fileName } : {}),
       ...(typeof entry.fileSize === 'number' && Number.isFinite(entry.fileSize)
         ? { fileSize: entry.fileSize }

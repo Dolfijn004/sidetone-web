@@ -7,27 +7,39 @@ import {
 } from '../lib/account';
 import { downloadOwnFile } from '../lib/accountDownload';
 import { loginUrl } from '../lib/auth';
+import SubmissionUpdateForm from './SubmissionUpdateForm';
 import { ClockIcon, MessageIcon } from './icons';
 
 const STATUS_LABEL: Record<AccountSubmission['status'], string> = {
   pending: 'Pending',
   approved: 'Approved',
-  rejected: 'Rejected',
+  rejected: 'Needs changes',
 };
 
 type DownloadState = 'idle' | 'checking' | 'expired' | 'error';
 
 type SubmissionCardProps = {
   item: AccountSubmission;
+  /** Signed-in GitHub login, shown read-only in the update form. */
+  maker: string;
+  justUpdated?: boolean;
+  onUpdated?: (updated: AccountSubmission) => void;
 };
 
-/** One own submission: name, status, file details, download and reviewer feedback. */
-export default function SubmissionCard({ item }: SubmissionCardProps) {
+/** One own submission: name, status, file details, download, feedback and update form. */
+export default function SubmissionCard({
+  item,
+  maker,
+  justUpdated = false,
+  onUpdated,
+}: SubmissionCardProps) {
   const [downloadState, setDownloadState] = useState<DownloadState>('idle');
+  const [editing, setEditing] = useState(false);
   const size = formatFileSize(item.fileSize);
   const metaParts = [`Submitted ${formatSubmissionDate(item.uploadedAt)}`];
   if (item.fileName) metaParts.push(item.fileName);
   if (size) metaParts.push(size);
+  const canUpdate = item.status !== 'approved';
 
   /**
    * Check `/api/auth/me` before the download starts. A plain link would show
@@ -74,6 +86,17 @@ export default function SubmissionCard({ item }: SubmissionCardProps) {
             {downloadState === 'checking' ? 'Checking…' : 'Download'}
             <span className="sr-only"> {item.themeName}</span>
           </a>
+          {canUpdate && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-expanded={editing}
+              aria-controls={editing ? `update-form-${item.id}` : undefined}
+              onClick={() => setEditing((current) => !current)}
+            >
+              {editing ? 'Close' : 'Send a new version'}
+            </button>
+          )}
           {item.status === 'approved' && item.galleryUrl && (
             <Link className="btn btn-secondary btn-sm" to={item.galleryUrl}>
               View in gallery
@@ -90,6 +113,12 @@ export default function SubmissionCard({ item }: SubmissionCardProps) {
       {downloadState === 'error' && (
         <p className="field-error" role="alert">
           Could not check your session. Try again.
+        </p>
+      )}
+
+      {justUpdated && (
+        <p className="submission-updated" role="status">
+          New version saved. Your theme is back in the queue.
         </p>
       )}
 
@@ -111,7 +140,21 @@ export default function SubmissionCard({ item }: SubmissionCardProps) {
       )}
 
       {item.status === 'rejected' && (
-        <p className="submission-note">Fix the file and send it in again as a new submission.</p>
+        <p className="submission-note">
+          Fix the file, then send a new version. The feedback stays until a reviewer clears it.
+        </p>
+      )}
+
+      {editing && canUpdate && (
+        <SubmissionUpdateForm
+          item={item}
+          maker={maker}
+          onCancel={() => setEditing(false)}
+          onUpdated={(updated) => {
+            setEditing(false);
+            onUpdated?.(updated);
+          }}
+        />
       )}
     </article>
   );
