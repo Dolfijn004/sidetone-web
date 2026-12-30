@@ -10,7 +10,9 @@
   --primary-soft: #262047;
   --accent-text: #b3a5ff;
   --ok: #3ddc97;
+  --ok-soft: #133024;
   --danger: #ff8398;
+  --danger-soft: #351a23;
   --radius: 14px;
   --sidebar-width: 280px;
   --edge: 120px;
@@ -1309,5 +1311,593 @@ main:focus {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Account menu and sign-in */
+.account-wrap {
+  position: relative;
+}
+
+.account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 5px;
+  min-height: 40px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.account-chip:hover {
+  background: var(--surface-2);
+}
+
+.account-chip svg {
+  color: var(--muted);
+  flex: none;
+}
+
+.account-avatar {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+}
+
+.account-avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.account-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 30;
+  width: 260px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+.account-menu-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+}
+
+.account-menu-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.account-menu-sub {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.account-menu-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 2px 0;
+}
+
+.account-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.account-menu-item svg {
+  color: var(--muted);
+  flex: none;
+}
+
+.account-menu-item:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+
+.account-menu-item:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+.mobile-signout {
+  margin-top: 6px;
+  justify-content: center;
+}
+
+.link-button {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.link-button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+/* Submit gate and signed-in account strip */
+.gate-card {
+  width: min(100%, 660px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.gate-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.gate-head h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.gate-head p {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.gate-icon {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--accent-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gate-divider {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0;
+  width: 100%;
+}
+
+.gate-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gate-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.gate-list svg {
+  color: var(--accent-text);
+  flex: none;
+  margin-top: 2px;
+}
+
+.gate-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.gate-note svg {
+  color: var(--accent-text);
+  flex: none;
+  margin-top: 2px;
+}
+
+.gate-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.gate-actions p {
+  color: var(--muted);
+  font-size: 14px;
+  max-width: 260px;
+}
+
+.account-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+}
+
+.account-strip-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.input-locked {
+  color: var(--muted);
+  cursor: default;
+}
+
+.field-hint {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.thanks-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.thanks-actions .btn {
+  margin-top: 0;
+}
+
+.submit-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* Account: Submissions page */
+.subs-page {
+  padding-bottom: 72px;
+}
+
+.subs-col {
+  max-width: 880px;
+  margin: 0 auto;
+  padding-top: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.subs-head {
+  max-width: 660px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.subs-head h1 {
+  font-size: clamp(32px, 4.5vw, 48px);
+  font-weight: 700;
+}
+
+.subs-head .lede {
+  max-width: 560px;
+}
+
+.subs-count {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.subs-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.submission-card {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.submission-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.submission-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.submission-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.submission-title {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.status-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  line-height: 1.4;
+}
+
+.status-pending {
+  background: var(--primary-soft);
+  color: var(--accent-text);
+}
+
+.status-approved {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.status-rejected {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.submission-meta {
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.submission-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag-pill {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.submission-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.btn-sm {
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.submission-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.submission-status svg {
+  flex: none;
+}
+
+.feedback-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.feedback-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.feedback-head svg {
+  color: var(--accent-text);
+  flex: none;
+}
+
+.feedback-text {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.submission-note {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.subs-foot {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.subs-empty-card {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.subs-empty-card h2 {
+  font-size: 24px;
+}
+
+.subs-empty-card p {
+  max-width: 420px;
+  color: var(--muted);
+}
+
+.subs-empty-icon {
+  color: var(--accent-text);
+  display: inline-flex;
+}
+
+@media (max-width: 720px) {
+  .topbar-signin {
+    display: none;
+  }
+
+  .account-login {
+    display: none;
+  }
+
+  .account-chip {
+    padding: 5px 8px 5px 5px;
+  }
+
+  .gate-card {
+    padding: 22px;
+  }
+
+  .gate-head {
+    align-items: flex-start;
+  }
+
+  .gate-actions {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .gate-actions .btn {
+    width: 100%;
+  }
+
+  .subs-col {
+    padding-top: 40px;
+  }
+
+  .submission-card {
+    padding: 18px;
+  }
+
+  .submission-top {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .submission-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .subs-empty-card {
+    padding: 28px 20px;
+  }
+}
+
+@media (max-width: 900px), (pointer: coarse) {
+  .account-chip,
+  .account-menu-item,
+  .link-button {
+    min-height: 44px;
+  }
+
+  .link-button {
+    display: inline-flex;
+    align-items: center;
   }
 }
