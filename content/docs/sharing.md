@@ -11,12 +11,14 @@
 
 ## Submit your theme
 
+Sign in with GitHub first. Your submission is linked to your GitHub account. The site reads only your public GitHub profile: your numeric id, login and avatar. It does not get access to your repositories.
+
 Open the [submit page](/submit) on this site and fill in the form:
 
 | Field | Rule |
 | --- | --- |
 | Theme name | Required, plain text, at most 60 characters. |
-| Maker | Required, plain text, at most 60 characters. The name shown as the maker. |
+| Made by | Your GitHub username. Shown as the maker in the gallery. It is locked to the account you signed in with. |
 | Description | Optional, plain text, at most 200 characters. |
 | Tags | At most 3 from the list: Dark, Light, Colourful, Calm, Minimal, High contrast, Retro. |
 | Theme file | One `.sbtheme` file, at most 64 KB. |
@@ -35,8 +37,10 @@ If something is wrong, the form shows the error and nothing is sent. The thanks 
 
 ## What happens next
 
-Your file and form details are stored privately. The submission gets a random id and the status `pending`. There is no public list of submissions and no public read link.
+Your file and form details are stored privately and linked to your GitHub account. The submission gets a random id and the status `pending`. There is no public list of submissions and no public read link.
 
-Every theme is checked by hand before it appears in the gallery. A reviewer can mark a submission `approved` or `rejected`. Only approved themes show in the gallery on the themes page and can be downloaded there. If a theme is set back to `pending` or `rejected`, it disappears from the gallery and its download link stops working.
+Sign in with the same GitHub account and open [Submissions](/account/submissions). That page lists your own themes with their status: `pending`, `approved` or `rejected`. It also shows any feedback from the reviewer. Feedback stays visible on the submission, also after it is approved or rejected, until the reviewer removes it. The site does not send email. To see the status and feedback, open your Submissions page.
+
+Every theme is checked by hand before it appears in the gallery. A reviewer can mark a submission `approved` or `rejected`, and can leave one plain-text feedback message of at most 1000 characters. Only approved themes show in the gallery on the themes page and can be downloaded there. Pending and rejected themes stay private. You can download your own file at any time while you are signed in. Other people cannot download a pending or rejected file. If a theme is set back to `pending` or `rejected`, it disappears from the gallery and its download link stops working for everyone except you.
 
 The gallery card draws a small preview from six colours in your theme file: `--bg`, `--surface`, `--text`, `--muted`, `--line` and `--accent`. The preview accepts `#rgb`, `#rrggbb` and `#rrggbbaa` colour values. If one of these values is missing or uses another form, the card uses the base theme colour for that part instead.

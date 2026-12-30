@@ -21,7 +21,8 @@ does not serve them.
 ## Pages
 
 - `/` gallery: loads the approved themes at runtime from `GET /api/themes`, then browses, searches, filters and downloads them.
-- `/submit` submit form: checks a `.sbtheme` file in the browser, then posts it to `/api/submit`, which stores it privately in Vercel Blob.
+- `/submit` submit form: needs GitHub sign-in. It checks a `.sbtheme` file in the browser, then posts it to `/api/submit`, which stores it privately in Vercel Blob.
+- `/account/submissions` account page: lists your own themes with their status and the reviewer's feedback, and lets you download your own file.
 - `/docs` and `/docs/<slug>`: the guide pages written for this site in `content/docs/`.
 - `*`: a 404 page with a link back to the gallery.
 
@@ -115,19 +116,30 @@ How the endpoint works:
   the 16 required core tokens, only the 71 known colour tokens, valid
   colour values, plain-text name and description, and the shapes of
   `accentFrom`, `id` and `snippets` (`400`).
-- The form fields get the same checks as the browser: theme name and maker
-  are required plain text of at most 60 characters, the description is plain
-  text of at most 200 characters, and tags must come from the allowed list
-  with at most 3 tags (`400`).
+- The form fields get the same checks as the browser: theme name is required plain text of at most 60 characters, the description is plain text of at most 200 characters, and tags must come from the allowed list with at most 3 tags (`400`). `maker` is locked to the signed-in GitHub login; a maker field in the form is ignored.
 - A valid submission is stored privately in Vercel Blob under
   `submissions/<random-id>/theme.sbtheme` and
   `submissions/<random-id>/meta.json`. The id is 32 random hex characters,
   never the theme name. `meta.json` holds the fields, the upload time and
   `"status": "pending"`. Every blob uses `access: 'private'` and
   `addRandomSuffix: false`. New uploads always start as `pending`.
-- If the store fails, the endpoint returns `502` with a generic message. If
-  `BLOB_READ_WRITE_TOKEN` is missing, a valid submission gets `503` and
-  nothing is stored.
+- A valid session cookie is required. Without one the endpoint returns `401` and stores nothing. Without `SESSION_SECRET` it returns `503` and stores nothing.
+- The stored `meta.json` gets `"owner": { "provider": "github", "id": "<github numeric id>", "login": "<github login>" }` and `"kind": "theme"`. The owner comes from the signed session cookie, never from a form field. `maker` is the GitHub login from that cookie.
+- Per-account quota, checked against the stored submissions of that GitHub id: at most 5 pending submissions and at most 20 submissions per rolling 24 hours (`429`).
+- If the store fails, the endpoint returns `502` with a generic message. If `BLOB_READ_WRITE_TOKEN` is missing, a valid submission gets `503` and nothing is stored.
+
+## GitHub sign-in and accounts
+
+The site uses GitHub OAuth with its own small code in `api/auth/`. No other provider and no auth library are used.
+
+- `GET /api/auth/login?returnTo=/submit` sets a short-lived cookie `st_oauth_state` (HttpOnly, Secure, SameSite=Lax, Path=/api/auth, 10 minutes) and redirects to GitHub. `returnTo` must be a path on this site; any other value becomes `/`.
+- `GET /api/auth/callback` checks the state, swaps the code for a GitHub token, reads `id`, `login` and `avatar_url` from `GET https://api.github.com/user`, and discards the token. It sets the session cookie and redirects to `returnTo`. Bad or missing state and a missing code get `400`; a GitHub failure gets `502`; missing settings get `503`.
+- `st_session` holds base64url(JSON) + `.` + base64url(HMAC-SHA256) signed with `SESSION_SECRET`. Flags: `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000` (30 days). The payload has `v`, `uid` (GitHub numeric id as a string), `login`, `avatar`, `iat` and `exp`. The numeric id is the identity key; a login rename does not lose ownership.
+- `POST /api/auth/logout` clears the session cookie. A request with a foreign `Origin` gets `403`.
+- `GET /api/auth/me` returns `{ "user": { "id", "login", "avatar" } }` or `{ "user": null }`.
+- `GET /api/account/submissions` needs a valid session (`401` otherwise) and lists only the signed-in user's own submissions, newest first: `id`, `kind`, `themeName`, `status`, `uploadedAt`, `tags`, `fileName`, `fileSize`, `feedback` and `feedbackAt` when stored, `downloadUrl`, and `galleryUrl` only when approved. It never returns file bodies or another owner's records.
+- `GET /api/themes/<id>/file` returns approved files to anyone. A pending or rejected file is returned only when the session id matches `owner.id`. Everyone else (anonymous, another signed-in user, or an old submission without an owner) gets `404`, the same as an unknown id.
+- Old submissions without `owner` stay valid: they still list for the reviewer, an approved one is public, and nobody sees it on a Submissions page.
 
 ## Theme review (internal, key only)
 
@@ -156,10 +168,43 @@ curl -X POST https://<site>/api/review/status \
   -d '{"id":"<submission id>","status":"approved"}'
 ```
 
+`feedback` is optional in the status body. When present it must be a text of
+at most 1000 characters; line breaks are kept and control characters are
+refused (`400`). It is stored as `feedback` with `feedbackAt`. When omitted, the
+stored feedback stays as it is. An empty string removes it. Changing the status
+(also back to `pending`) keeps the feedback. `GET /api/review/list` includes
+`owner`, `kind`, `feedback` and `feedbackAt` when stored. The public
+`GET /api/themes` reply never includes `owner` or `feedback`.
+
+- `POST /api/review/delete` takes JSON `{ "id": "<submission id>" }` with the
+  same `x-review-key` header. It removes `meta.json` and the `.sbtheme` file
+  and returns `{ "ok": true, "id": "<submission id>" }`. A bad id gets `400`;
+  a missing submission gets `404`. Use it to remove test submissions or a theme
+  that must be taken down.
+
+Example reject with feedback:
+
+```bash
+curl -X POST https://<site>/api/review/status \
+  -H "x-review-key: $REVIEW_KEY" \
+  -H "content-type: application/json" \
+  -d '{"id":"<submission id>","status":"rejected","feedback":"The muted text colour is too faint. Darken --muted and send the theme again."}'
+```
+
+Example delete call (removes `meta.json` and the `.sbtheme` file, for example a test
+submission that should not go live):
+
+```bash
+curl -X POST https://<site>/api/review/delete \
+  -H "x-review-key: $REVIEW_KEY" \
+  -H "content-type: application/json" \
+  -d '{"id":"<submission id>"}'
+```
+
 When a submission is approved, it shows on the next load of the themes page
-and its file downloads from `/api/themes/<id>/file`. When it is set back to
-`pending` or `rejected`, it disappears from the list and the download link
-returns `404`.
+and its file downloads from `/api/themes/<id>/file` for anyone. When it is set
+back to `pending` or `rejected`, it disappears from the list and its download
+link returns `404` to everyone except the signed-in owner.
 
 ## Environment variables
 
@@ -171,6 +216,24 @@ returns `404`.
 - `BLOB_WEBHOOK_PUBLIC_KEY`: used by Vercel for Blob webhook checks.
 - `REVIEW_KEY`: the internal review key. Set it in Vercel for preview and
   production. Never commit it or send it to the browser.
+- `GITHUB_CLIENT_ID`: Client ID of the GitHub OAuth App. Set it in Vercel for
+  the environments that use that app (Production, Preview, Development).
+- `GITHUB_CLIENT_SECRET`: Client secret of that GitHub OAuth App. Mark it as a
+  secret. Never commit it.
+- `SESSION_SECRET`: random secret of at least 32 bytes (for example
+  `openssl rand -base64 48`). Signs the `st_session` cookie. Mark it as a
+  secret. A different value per environment is fine; changing it signs
+  everyone out in that environment.
+- `AUTH_BASE_URL` (optional): the public origin of the site, for example
+  `https://sidetone-web.vercel.app`. Used to build the OAuth callback URL.
+  When it is not set, the request origin is used, which matches the production
+  alias and the branch alias of a preview.
+
+Use two GitHub OAuth Apps: one for production with callback
+`https://sidetone-web.vercel.app/api/auth/callback`, and one for preview with
+the stable branch alias as callback (`https://<branch-alias>/api/auth/callback`).
+The Preview environment variables in Vercel hold the Preview app's Client ID
+and secret; the Production variables hold the Production app's values.
 
 Local dev without a token does not upload. `npm run dev` (plain Vite) does
 not serve `/api/*`, and the functions return `503` when they run without
@@ -224,5 +287,19 @@ itself when the theme is imported.
   extension check and the 64 KB limit. The 3-tag limit is checked in the
   shared validator and enforced in `SubmitPage.tsx`.
 - `tests/submit-server.test.ts`: the `/api/submit` endpoint with a fake blob
-  writer: private paths under a random id, pending meta, method, type, size,
-  field, file, token and storage-error responses.
+  writer: private paths under a random id, pending meta with owner and kind,
+  method, type, size, field, file, token and storage-error responses.
+- `tests/session.test.ts`: session token round trip, tampered payload, wrong
+  secret, bad shape, expiry, cookie flags and parsing.
+- `tests/auth-server.test.ts`: login redirect, state cookie, returnTo safety,
+  callback state checks, GitHub exchange, session cookie, missing settings,
+  `me` and `logout` origin checks.
+- `tests/account-download.test.ts`: submit gate (`401`, `503`), owner and maker
+  from the cookie, quota (`429`), the download rule table, and the account list
+  (own records only, limited fields, no file bodies).
+- `tests/review-feedback.test.ts`: feedback trimming, line breaks, limits,
+  keep/clear rules, kept on pending, public list leakage, review delete and
+  the blob store delete call.
+- `tests/submit-gate.test.ts`: the signed-out gate, locked Made by field,
+  account strip, top bar sign-in and account chip, and the account page and
+  client parsers.
