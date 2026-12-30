@@ -127,15 +127,19 @@ export function getSession(request: Request, deps: SessionDeps = {}): SessionPay
   return verifySessionToken(token, secret, now);
 }
 
+/** Add the `Secure` flag only when the site base URL is https. */
 export function sessionCookieHeader(
   user: SessionUser,
   secret: string,
   nowMs: number = Date.now(),
+  secure: boolean = true,
 ): string {
   const token = createSessionToken(user, secret, nowMs);
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}`;
+  const secureFlag = secure ? ' Secure;' : '';
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly;${secureFlag} SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}`;
 }
 
-export function clearCookieHeader(name: string, path = '/'): string {
-  return `${name}=; Path=${path}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+export function clearCookieHeader(name: string, path = '/', secure: boolean = true): string {
+  const secureFlag = secure ? ' Secure;' : '';
+  return `${name}=; Path=${path}; HttpOnly;${secureFlag} SameSite=Lax; Max-Age=0`;
 }
