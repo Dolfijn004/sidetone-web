@@ -368,6 +368,7 @@ function accountStore(): MemoryThemeStore {
       owner: ownerA,
       uploadedAt: '2026-12-30T12:00:00.000Z',
       themeName: 'Harbor',
+      description: 'Calm blue.',
       feedback: 'Still checking.',
     }),
   );
@@ -424,6 +425,7 @@ test('account list requires a session and returns only own submissions without f
     status: 'pending',
     uploadedAt: '2026-12-30T12:00:00.000Z',
     tags: ['Dark'],
+    description: 'Calm blue.',
     fileName: 'harbor.sbtheme',
     fileSize: 3072,
     feedback: 'Still checking.',
@@ -448,8 +450,8 @@ test('account list requires a session and returns only own submissions without f
   for (const entry of body) {
     assert.equal('owner' in entry, false);
     assert.equal('theme' in entry, false);
-    assert.equal('description' in entry, false);
   }
+  assert.equal('description' in approved, false, 'no description field when the meta has none');
 
   const wrongMethod = await ACCOUNT_LIST(accountRequest(cookieFor(ALICE), 'POST'), deps);
   assert.equal(wrongMethod.status, 405);
