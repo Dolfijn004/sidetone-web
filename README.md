@@ -41,16 +41,16 @@ All gallery themes live in one typed file, `src/data/themes.ts`.
   `src/data/themes.ts` with its `tokens` colours for the preview. No other
   file needs to change.
 
-**Note:** the gallery starts with the twelve built-in Sidetone themes. They
-are generated as real version 2 `.sbtheme` files (all 71 colour tokens) from
-`src/shared/themes.ts` in `Dolfijn004/Sidetone`. There are no approved
-community themes yet.
+**Note:** the public gallery lists community themes only. It starts empty
+because the twelve built-in Sidetone themes already ship inside the app. Their
+files are not served from this site; the built-in values stay in
+`content/sidetone/themes.ts` as a reference for docs and tests. There are no
+approved community themes yet.
 
-The generated files and preview tokens come from the Sidetone source copy:
+The Sidetone source copy and docs data come from these commands:
 
 ```bash
 npm run sync-upstream      # refresh content/ from Dolfijn004/Sidetone
-npm run generate:themes    # rebuild public/themes/*.sbtheme from content/sidetone/themes.ts
 npm run generate:docs      # rebuild src/generated/docs.json from content/docs/
 ```
 
@@ -68,7 +68,8 @@ docs Markdown pages.
 - `scripts/generate-docs.mjs` reads those pages, groups them under "Getting
   started", "Theme format" and "Sharing", and writes
   `src/generated/docs.json`. It only builds that JSON file and does not
-  overwrite the Markdown pages.
+  overwrite the Markdown pages. The generated JSON file is ignored in git and
+  rebuilt by `npm run dev` and `npm run build`.
 - `content/docs/using-an-ai-agent.md` is the guide page for people who let an AI
   agent make a theme. It is built from `content/AGENTS.md`.
 - `content/THEMING.md` is a reference copy from `Dolfijn004/Sidetone`
@@ -97,7 +98,7 @@ How the endpoint works:
   (`413`). The file itself must stay under 64 KB (`413`).
 - The file must end in `.sbtheme` (`415`). It is checked with the same rules
   as the browser: valid JSON, `format: "sidetone-theme"`, version 1 or 2,
-  the 16 required core colour tokens, only the 71 known colour tokens, valid
+  the 16 required core tokens, only the 71 known colour tokens, valid
   colour values, plain-text name and description, and the shapes of
   `accentFrom`, `id` and `snippets` (`400`).
 - The form fields get the same checks as the browser: theme name and maker
@@ -144,9 +145,13 @@ itself when the theme is imported.
 
 `npm test` runs Node's built-in test runner with `tsx` (no extra dependency):
 
-- `tests/theme-files.test.ts`: the 12 built-in `.sbtheme` files are valid
-  version 2 files with all 71 tokens and match `src/data/themes.ts` and
-  `content/sidetone/themes.ts`; validator rules match the importer.
+- `tests/theme-files.test.ts`: the public theme list has no built-in themes
+  and no built-in `.sbtheme` files are served; tag filters hide tags that no
+  listed theme uses; the 12 reference themes in `content/sidetone/themes.ts`
+  still hold all 71 colour tokens; validator rules match the importer.
+- `tests/gallery.test.ts`: the themes page renders the empty state, the submit
+  link and a zero count with no community themes, and shows only tag filters
+  used by listed themes.
 - `tests/docs.test.ts`: docs generation makes 7 pages in 3 groups and leaves
   the Markdown pages unchanged; every token name in the docs exists in the
   real theme data and all 71 colour tokens are covered; the 13 CSS selectors,

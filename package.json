@@ -8,7 +8,6 @@
     "predev": "node scripts/generate-docs.mjs",
     "dev": "vite",
     "sync-upstream": "node scripts/sync-upstream.mjs",
-    "generate:themes": "tsx scripts/generate-builtin-themes.ts",
     "generate:docs": "node scripts/generate-docs.mjs",
     "prebuild": "node scripts/prepare.mjs",
     "build": "tsc --noEmit && vite build",

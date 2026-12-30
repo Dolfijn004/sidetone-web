@@ -1,63 +1,122 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseThemeFile, ALLOWED_COLOR_TOKENS, CORE_COLOR_TOKENS } from '../src/lib/themeFile.ts';
-import { THEMES } from '../src/data/themes.ts';
+import { getGalleryFilters, THEMES, type ThemeEntry } from '../src/data/themes.ts';
 import { COLOR_TOKENS, THEMES as UPSTREAM_THEMES } from '../content/sidetone/themes.ts';
 
 const root = join(import.meta.dirname, '..');
 
-test('the gallery lists 12 built-in themes with a real file each', () => {
-  assert.equal(THEMES.length, 12);
+const BUILTIN_IDS = [
+  'dark',
+  'light',
+  'midnight',
+  'graphite',
+  'forest',
+  'amber',
+  'ember',
+  'lagoon',
+  'aurora',
+  'rosewood',
+  'paper',
+  'sky',
+];
+const BUILTIN_NAMES = [
+  'Dark',
+  'Light',
+  'Midnight',
+  'Graphite',
+  'Forest',
+  'Amber',
+  'Ember',
+  'Lagoon',
+  'Aurora',
+  'Rosewood',
+  'Paper',
+  'Sky',
+];
+
+const sampleTokens = {
+  '--bg': '#0b1020',
+  '--sidebar': '#0e1528',
+  '--surface': '#131c33',
+  '--surface-2': '#1a2542',
+  '--line': '#2a3a5c',
+  '--text': '#e8eefc',
+  '--muted': '#9aa9c8',
+  '--accent': '#3d6fe0',
+  '--accent-soft': '#162447',
+  '--accent-text': '#9dbcff',
+};
+
+const sampleTheme: ThemeEntry = {
+  id: 'harbor',
+  name: 'Harbor',
+  maker: 'Sam',
+  description: 'Calm blue for evening work.',
+  tags: ['Dark', 'Calm'],
+  file: '/themes/harbor.sbtheme',
+  source: 'community',
+  tokens: sampleTokens,
+};
+
+test('the public theme list has no built-in themes and no built-in files are served', () => {
   assert.equal(UPSTREAM_THEMES.length, 12);
-  const files = readdirSync(join(root, 'public/themes')).filter((name) => name.endsWith('.sbtheme'));
-  assert.equal(files.length, 12);
+  assert.equal(THEMES.length, 0);
   for (const theme of THEMES) {
-    assert.equal(theme.source, 'builtin');
-    assert.equal(theme.file, `/themes/${theme.id}.sbtheme`);
-    assert.ok(files.includes(`${theme.id}.sbtheme`), `missing file for ${theme.id}`);
+    assert.equal(theme.source, 'community');
+    assert.ok(!BUILTIN_IDS.includes(theme.id), `public theme list contains built-in id ${theme.id}`);
+    assert.ok(!BUILTIN_NAMES.includes(theme.name), `public theme list contains built-in name ${theme.name}`);
+  }
+  const themesDir = join(root, 'public/themes');
+  const files = existsSync(themesDir)
+    ? readdirSync(themesDir).filter((name) => name.endsWith('.sbtheme'))
+    : [];
+  assert.deepEqual(files, [], 'built-in .sbtheme files must not be served from public/themes');
+  for (const name of BUILTIN_NAMES) {
+    assert.ok(
+      !existsSync(join(themesDir, `${name.toLowerCase()}.sbtheme`)),
+      `built-in file for ${name} must not exist`,
+    );
   }
 });
 
-test('every built-in .sbtheme file is valid version 2 with all 71 tokens', () => {
+test('only tag filters used by a listed theme are shown', () => {
+  assert.deepEqual(getGalleryFilters([]), ['All']);
+  assert.deepEqual(getGalleryFilters([sampleTheme]), ['All', 'Dark', 'Calm']);
+  assert.ok(!getGalleryFilters([sampleTheme]).includes('Light'));
+  assert.ok(!getGalleryFilters([sampleTheme]).includes('Retro'));
+});
+
+test('the reference built-in themes still hold all 71 colour tokens', () => {
   assert.equal(ALLOWED_COLOR_TOKENS.length, 71);
   assert.equal(COLOR_TOKENS.length, 71);
   assert.deepEqual([...ALLOWED_COLOR_TOKENS], [...COLOR_TOKENS]);
-  for (const theme of THEMES) {
-    const text = readFileSync(join(root, 'public', theme.file), 'utf8');
-    const result = parseThemeFile(text);
-    assert.equal(result.ok, true, `${theme.id}: ${result.ok ? '' : result.errors.join('; ')}`);
-    if (!result.ok) continue;
-    const doc = result.document;
-    assert.equal(doc.format, 'sidetone-theme');
-    assert.equal(doc.version, 2);
-    assert.equal(doc.name, theme.name);
-    assert.equal(Object.keys(doc.tokens).length, 71);
+  for (const theme of UPSTREAM_THEMES) {
     for (const token of COLOR_TOKENS) {
-      assert.ok(token in doc.tokens, `${theme.id} is missing ${token}`);
+      assert.ok(token in theme.tokens, `${theme.id} is missing ${token}`);
     }
     for (const token of CORE_COLOR_TOKENS) {
-      assert.ok(token in doc.tokens, `${theme.id} is missing core token ${token}`);
+      assert.ok(token in theme.tokens, `${theme.id} is missing core token ${token}`);
     }
   }
 });
 
-test('generated files, preview colours and upstream themes agree', () => {
-  for (const theme of THEMES) {
-    const doc = JSON.parse(readFileSync(join(root, 'public', theme.file), 'utf8'));
-    const upstream = UPSTREAM_THEMES.find((entry) => entry.id === theme.id);
-    assert.ok(upstream, `no upstream theme for ${theme.id}`);
-    const upstreamColours = Object.fromEntries(COLOR_TOKENS.map((token) => [token, upstream.tokens[token]]));
-    assert.deepEqual(doc.tokens, upstreamColours, `${theme.id} tokens differ from upstream`);
-    assert.equal(doc.name, upstream.name);
-    assert.equal(doc.description, upstream.description);
-    assert.equal(doc.base, upstream.base);
-    assert.equal(theme.name, upstream.name);
-    assert.equal(theme.description, upstream.description);
-    for (const [token, value] of Object.entries(theme.tokens)) {
-      assert.equal(value, doc.tokens[token], `${theme.id} preview ${token} differs from the file`);
-    }
+test('built-in theme colour data is valid version 2 reference data', () => {
+  for (const theme of UPSTREAM_THEMES) {
+    const colourTokens = Object.fromEntries(COLOR_TOKENS.map((token) => [token, theme.tokens[token]]));
+    const doc = {
+      format: 'sidetone-theme',
+      version: 2,
+      id: theme.id,
+      name: theme.name,
+      description: theme.description,
+      base: theme.base,
+      tokens: colourTokens,
+    };
+    const result = parseThemeFile(JSON.stringify(doc));
+    assert.equal(result.ok, true, `${theme.id}: ${result.ok ? '' : result.errors.join('; ')}`);
   }
 });
 

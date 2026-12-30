@@ -1,20 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import ThemePreview from '../components/ThemePreview';
-import { GALLERY_FILTERS, THEMES } from '../data/themes';
+import { getGalleryFilters, THEMES, type GalleryFilter, type ThemeEntry } from '../data/themes';
 
-type Filter = (typeof GALLERY_FILTERS)[number];
+type GalleryPageProps = {
+  themes?: readonly ThemeEntry[];
+};
 
-export default function GalleryPage() {
+export default function GalleryPage({ themes = THEMES }: GalleryPageProps) {
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Filter>('All');
+  const [filter, setFilter] = useState<GalleryFilter>('All');
+  const filters = useMemo(() => getGalleryFilters(themes), [themes]);
+  const hasThemes = themes.length > 0;
 
   useEffect(() => {
     document.title = 'Sidetone Themes';
   }, []);
 
+  useEffect(() => {
+    if (!filters.includes(filter)) setFilter('All');
+  }, [filters, filter]);
+
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return THEMES.filter((theme) => {
+    return themes.filter((theme) => {
       if (filter !== 'All' && !theme.tags.includes(filter)) return false;
       if (!needle) return true;
       return [theme.name, theme.maker, theme.description, ...theme.tags]
@@ -22,7 +31,9 @@ export default function GalleryPage() {
         .toLowerCase()
         .includes(needle);
     });
-  }, [query, filter]);
+  }, [themes, query, filter]);
+
+  const countLabel = `${results.length} theme${results.length === 1 ? '' : 's'} shown`;
 
   return (
     <div className="page gallery-page">
@@ -30,44 +41,57 @@ export default function GalleryPage() {
         <p className="caption">COMMUNITY THEMES</p>
         <h1>Themes for Sidetone</h1>
         <p className="lede">Browse themes made for Sidetone. Download one and import it in the app.</p>
-        <div className="search-wrap">
-          <label htmlFor="theme-search" className="sr-only">
-            Search themes
-          </label>
-          <svg className="search-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-            <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-            <path d="M13.2 13.2 17 17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-          <input
-            id="theme-search"
-            className="input search-input"
-            type="search"
-            placeholder="Search themes"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
-        <div className="chips" role="group" aria-label="Filter themes by tag">
-          {GALLERY_FILTERS.map((name) => (
-            <button
-              key={name}
-              type="button"
-              className={`chip${filter === name ? ' selected' : ''}`}
-              aria-pressed={filter === name}
-              onClick={() => setFilter(name)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-        <p className="sr-only" role="status">
-          {results.length === 0
-            ? 'No themes found.'
-            : `${results.length} theme${results.length === 1 ? '' : 's'} shown.`}
-        </p>
+        {hasThemes && (
+          <>
+            <div className="search-wrap">
+              <label htmlFor="theme-search" className="sr-only">
+                Search themes
+              </label>
+              <svg className="search-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                <path d="M13.2 13.2 17 17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+              <input
+                id="theme-search"
+                className="input search-input"
+                type="search"
+                placeholder="Search themes"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+            {filters.length > 1 && (
+              <div className="chips" role="group" aria-label="Filter themes by tag">
+                {filters.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className={`chip${filter === name ? ' selected' : ''}`}
+                    aria-pressed={filter === name}
+                    onClick={() => setFilter(name)}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
       </section>
 
-      {results.length > 0 ? (
+      <p className="result-count" role="status">
+        {countLabel}
+      </p>
+
+      {!hasThemes ? (
+        <div className="empty-state empty-state-first">
+          <h2>No community themes yet</h2>
+          <p>Be the first to share a theme. Make one in Sidetone, then submit it here.</p>
+          <Link to="/submit" className="btn btn-primary">
+            Submit a theme
+          </Link>
+        </div>
+      ) : results.length > 0 ? (
         <div className="theme-grid">
           {results.map((theme) => (
             <article className="theme-card" key={theme.id}>

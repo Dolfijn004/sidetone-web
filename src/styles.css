@@ -477,6 +477,23 @@ main:focus {
   padding: 48px 0 96px;
 }
 
+.empty-state h2 {
+  font-size: 22px;
+  color: var(--text);
+  margin: 0 0 8px;
+}
+
+.empty-state p {
+  max-width: 460px;
+  margin: 0 auto 20px;
+}
+
+.result-count {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 0 0 12px;
+}
+
 /* Theme preview window */
 .preview {
   background: var(--p-bg);
