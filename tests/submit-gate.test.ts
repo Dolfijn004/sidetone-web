@@ -105,6 +105,7 @@ test('account cards show status, download link and reviewer feedback for every s
       id: '1'.repeat(32),
       themeName: 'Harbor',
       status: 'pending',
+      description: 'Calm blue.',
       downloadUrl: `/api/themes/${'1'.repeat(32)}/file`,
     },
     {
@@ -127,35 +128,49 @@ test('account cards show status, download link and reviewer feedback for every s
       galleryUrl: '/',
     },
   ];
-  const html = render(
-    createElement(AccountSubmissionsPage, { initialItems: items }),
+
+  const pendingHtml = render(
+    createElement(AccountSubmissionsPage, { initialItems: items, initialTab: 'pending' }),
     USER,
     '/account/submissions',
   );
-  assert.match(html, /3 submissions · 1 pending · 1 approved · 1 rejected/);
-  for (const text of [
-    'Harbor',
-    'Sakura Dusk',
-    'Moss &amp; Cream',
-    '>Pending<',
-    '>Rejected<',
-    '>Approved<',
-    'Submitted 30 Dec 2026',
-    '3 KB',
-    'harbor.sbtheme',
-  ]) {
-    assert.ok(html.includes(text), `card misses ${text}`);
+  assert.match(pendingHtml, /id="subs-tab-pending"[^>]*aria-selected="true"/);
+  for (const text of ['Harbor', '>Pending<', 'Submitted 30 Dec 2026', '3 KB', 'harbor.sbtheme']) {
+    assert.ok(pendingHtml.includes(text), `pending card misses ${text}`);
   }
-  for (const id of ['1', '2', '3']) {
-    assert.match(html, new RegExp(`href="/api/themes/${id.repeat(32)}/file"`));
-  }
-  assert.match(html, /In the queue\. A reviewer will check it by hand\./);
-  assert.match(html, /Fix the file and send it in again as a new submission\./);
-  assert.match(html, /The muted text colour is too faint\./);
-  assert.match(html, /Approved\. Lovely contrast\./);
-  assert.equal((html.match(/Feedback from the reviewer/g) ?? []).length, 2, 'feedback shows on rejected and approved cards');
-  assert.equal((html.match(/View in gallery/g) ?? []).length, 1, 'only the approved card links to the gallery');
-  assert.match(html, /Only approved themes show in the gallery\./);
+  assert.match(pendingHtml, new RegExp(`href="/api/themes/${'1'.repeat(32)}/file"`));
+  assert.match(pendingHtml, /In the queue\. A reviewer will check it by hand\./);
+  assert.match(pendingHtml, /Send a new version/);
+  assert.doesNotMatch(pendingHtml, /Sakura Dusk/);
+  assert.doesNotMatch(pendingHtml, /Moss &amp; Cream/);
+
+  const rejectedHtml = render(
+    createElement(AccountSubmissionsPage, { initialItems: items, initialTab: 'rejected' }),
+    USER,
+    '/account/submissions',
+  );
+  assert.match(rejectedHtml, /Sakura Dusk/);
+  assert.match(rejectedHtml, />Needs changes</);
+  assert.match(rejectedHtml, /The muted text colour is too faint\./);
+  assert.match(rejectedHtml, /Fix the file, then send a new version\./);
+  assert.match(rejectedHtml, /Feedback from the reviewer/);
+  assert.match(rejectedHtml, /Send a new version/);
+  assert.match(rejectedHtml, new RegExp(`href="/api/themes/${'2'.repeat(32)}/file"`));
+  assert.doesNotMatch(rejectedHtml, />Harbor</);
+
+  const approvedHtml = render(
+    createElement(AccountSubmissionsPage, { initialItems: items, initialTab: 'approved' }),
+    USER,
+    '/account/submissions',
+  );
+  assert.match(approvedHtml, /Moss &amp; Cream/);
+  assert.match(approvedHtml, />Approved</);
+  assert.match(approvedHtml, /Approved\. Lovely contrast\./);
+  assert.match(approvedHtml, /Feedback from the reviewer/);
+  assert.match(approvedHtml, /View in gallery/);
+  assert.doesNotMatch(approvedHtml, /Send a new version/);
+  assert.match(approvedHtml, new RegExp(`href="/api/themes/${'3'.repeat(32)}/file"`));
+  assert.match(approvedHtml, /Only approved themes show in the gallery\./);
 });
 
 test('account page shows the empty state with injected items', () => {
@@ -178,6 +193,7 @@ test('the account parser keeps valid records, filters tags and limits URLs', () 
       status: 'approved',
       uploadedAt: '2026-12-30T12:00:00.000Z',
       tags: ['Dark', 'Nope', 'Calm'],
+      description: 'Calm blue.',
       fileName: 'harbor.sbtheme',
       fileSize: 3072,
       feedback: 'Lovely.',
@@ -236,6 +252,7 @@ test('the account parser keeps valid records, filters tags and limits URLs', () 
     status: 'approved',
     uploadedAt: '2026-12-30T12:00:00.000Z',
     tags: ['Dark', 'Calm'],
+    description: 'Calm blue.',
     fileName: 'harbor.sbtheme',
     fileSize: 3072,
     feedback: 'Lovely.',
