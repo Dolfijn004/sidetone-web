@@ -35,18 +35,26 @@ function cookieFor(user: { uid: string; login: string; avatar: string }, secret 
   return sessionCookieHeader(user, NOW.getTime(), secret);
 }
 
-function submitRequest(options: { user?: typeof ALICE | null; extraFields?: Record<string, string> } = {}): Request {
+function submitRequest(options: {
+  user?: typeof ALICE | null;
+  extraFields?: Record<string, string>;
+  url?: string;
+  fileContent?: string;
+  origin?: string | null;
+} = {}): Request {
   const form = new FormData();
   form.set('themeName', 'Harbor');
   form.set('maker', 'Fake Maker');
   form.set('owner', '{"provider":"github","id":"999999","login":"evil"}');
   for (const [key, value] of Object.entries(options.extraFields ?? {})) form.set(key, value);
   form.append('tags', 'Dark');
-  form.set('file', new File([THEME_FILE], 'harbor.sbtheme', { type: 'application/json' }));
+  form.set('file', new File([options.fileContent ?? THEME_FILE], 'harbor.sbtheme', { type: 'application/json' }));
   const headers: Record<string, string> = {};
+  const origin = options.origin === undefined ? 'http://localhost' : options.origin;
+  if (origin) headers.origin = origin;
   const user = options.user === undefined ? ALICE : options.user;
   if (user) headers.cookie = cookieFor(user);
-  return new Request('http://localhost/api/submit', { method: 'POST', body: form, headers });
+  return new Request(options.url ?? 'http://localhost/api/submit', { method: 'POST', body: form, headers });
 }
 
 function meta(id: string, status: StoredThemeMeta['status'], extra: Partial<StoredThemeMeta> = {}): StoredThemeMeta {
@@ -105,6 +113,43 @@ test('submit takes the owner and maker from the signed cookie, never from the fo
   assert.equal(stored.maker, 'alice');
   assert.ok(!JSON.stringify(stored).includes('evil'));
   assert.ok(!JSON.stringify(stored).includes('Fake Maker'));
+});
+
+test('submit refuses a missing or foreign Origin with 403 and stores nothing', async () => {
+  for (const origin of [null, 'https://evil.example', 'null'] as const) {
+    const store = new MemoryThemeStore();
+    const response = await handleSubmit(submitRequest({ origin }), {
+      sessionSecret: SECRET,
+      store,
+      now: () => NOW,
+    });
+    assert.equal(response.status, 403, String(origin));
+    assert.match((await response.json()).error, /from this site/i);
+    assert.equal(store.metas.size, 0);
+  }
+});
+
+test('submit uses AUTH_BASE_URL for the Origin check and needs it off localhost', async () => {
+  const base = 'https://sidetone-web.vercel.app';
+  const store = new MemoryThemeStore();
+  const allowed = await handleSubmit(
+    submitRequest({ url: `${base}/api/submit`, origin: base }),
+    { sessionSecret: SECRET, store, baseUrl: base, now: () => NOW, makeId: () => '1'.repeat(32) },
+  );
+  assert.equal(allowed.status, 201);
+  assert.equal(store.metas.size, 1);
+
+  const wrongOrigin = await handleSubmit(
+    submitRequest({ url: `${base}/api/submit`, origin: 'http://localhost' }),
+    { sessionSecret: SECRET, store: new MemoryThemeStore(), baseUrl: base, now: () => NOW },
+  );
+  assert.equal(wrongOrigin.status, 403);
+
+  const missingBase = await handleSubmit(
+    submitRequest({ url: `${base}/api/submit`, origin: base }),
+    { sessionSecret: SECRET, store: new MemoryThemeStore(), baseUrl: null, now: () => NOW },
+  );
+  assert.equal(missingBase.status, 503);
 });
 
 test('a session signed with another secret is refused with 401', async () => {
@@ -172,6 +217,44 @@ test('submit enforces the per-account pending and daily quota with 429', async (
   const allowedOld = await handleSubmit(submitRequest(), { ...baseDeps, store: oldDaily });
   assert.equal(allowedOld.status, 201);
   assert.equal(oldDaily.metas.size, MAX_DAILY_SUBMISSIONS + 1);
+});
+
+test('quota is checked before the file is parsed and a failing blob list gives a generic 502', async () => {
+  const baseDeps = { sessionSecret: SECRET, now: () => NOW };
+
+  const full = new MemoryThemeStore();
+  for (let i = 0; i < MAX_PENDING_SUBMISSIONS; i += 1) {
+    full.addMeta(
+      meta(i.toString(16).padStart(32, '0'), 'pending', {
+        owner: { provider: 'github', id: ALICE.uid, login: ALICE.login },
+      }),
+    );
+  }
+  // The file is not valid JSON, so a 429 proves the quota check ran first.
+  const blocked = await handleSubmit(submitRequest({ fileContent: 'not json' }), { ...baseDeps, store: full });
+  assert.equal(blocked.status, 429);
+  assert.match((await blocked.json()).error, /waiting for review/i);
+  assert.equal(full.metas.size, MAX_PENDING_SUBMISSIONS);
+
+  const failingList = {
+    listMetas: async () => {
+      throw new Error('list down');
+    },
+    readMeta: async () => null,
+    writeMeta: async () => undefined,
+    readFile: async () => null,
+    createSubmission: async () => undefined,
+    deleteSubmission: async () => undefined,
+  };
+  // A 502 (not a file error) proves the quota check ran before the file was parsed.
+  const failed = await handleSubmit(submitRequest({ fileContent: 'not json' }), {
+    ...baseDeps,
+    store: failingList,
+  });
+  assert.equal(failed.status, 502);
+  const body = await failed.json();
+  assert.equal(body.ok, false);
+  assert.doesNotMatch(body.error, /list down/i);
 });
 
 function downloadRequest(id: string, cookie?: string): Request {

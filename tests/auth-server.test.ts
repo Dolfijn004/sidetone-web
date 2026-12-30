@@ -5,11 +5,17 @@ import { GET as CALLBACK } from '../api/auth/callback.ts';
 import { POST as LOGOUT } from '../api/auth/logout.ts';
 import { GET as ME } from '../api/auth/me.ts';
 import { SESSION_COOKIE, STATE_COOKIE, parseCookies, verifySessionToken } from '../src/lib/session.ts';
+import {
+  codeChallenge,
+  decodeStateCookie,
+  stateMatches,
+} from '../src/lib/githubAuth.ts';
 
 const SECRET = 'test-session-secret';
 const CLIENT_ID = 'client-id-test';
 const CLIENT_SECRET = 'client-secret-test';
 const BASE = 'https://sidetone-web.vercel.app';
+const HTTP_BASE = 'http://localhost:3000';
 const NOW = new Date('2026-12-30T12:00:00.000Z');
 
 type FetchCall = { url: string; init?: RequestInit };
@@ -62,18 +68,37 @@ function deps(extra: Record<string, unknown> = {}) {
   };
 }
 
-async function startLogin(returnTo?: string, extra: Record<string, unknown> = {}) {
-  const url = new URL(`${BASE}/api/auth/login`);
+function cookieValueOf(stateCookie: string): string {
+  return decodeURIComponent(stateCookie.slice(`${STATE_COOKIE}=`.length));
+}
+
+async function startLogin(
+  returnTo?: string,
+  extra: Record<string, unknown> = {},
+  requestBase = BASE,
+) {
+  const url = new URL(`${requestBase}/api/auth/login`);
   if (returnTo !== undefined) url.searchParams.set('returnTo', returnTo);
   const response = await LOGIN(new Request(url.toString()), deps(extra));
   const setCookie = response.headers.getSetCookie();
   const stateCookie = setCookie[0]?.split(';')[0] ?? '';
   const location = new URL(response.headers.get('location') ?? '');
-  return { response, stateCookie, state: location.searchParams.get('state') ?? '', location, setCookie };
+  return {
+    response,
+    stateCookie,
+    cookieValue: stateCookie ? cookieValueOf(stateCookie) : '',
+    state: location.searchParams.get('state') ?? '',
+    location,
+    setCookie,
+  };
 }
 
-test('login redirects to GitHub with client id, callback URL and state, and sets a short state cookie', async () => {
-  const { response, stateCookie, state, location, setCookie } = await startLogin('/submit');
+function clearedStateCookie(response: Response): string | undefined {
+  return response.headers.getSetCookie().find((value) => value.startsWith(`${STATE_COOKIE}=`));
+}
+
+test('login redirects to GitHub with client id, callback URL, state and PKCE, and sets a signed state cookie', async () => {
+  const { response, stateCookie, cookieValue, state, location, setCookie } = await startLogin('/submit');
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(location.origin, 'https://github.com');
@@ -82,7 +107,11 @@ test('login redirects to GitHub with client id, callback URL and state, and sets
   assert.equal(location.searchParams.get('redirect_uri'), `${BASE}/api/auth/callback`);
   assert.equal(location.searchParams.get('state'), state);
   assert.equal(location.searchParams.get('scope'), null);
+  assert.equal(location.searchParams.get('code_challenge_method'), 'S256');
+  const challenge = location.searchParams.get('code_challenge') ?? '';
+  assert.ok(challenge.length > 20);
   assert.ok(!response.headers.get('location')?.includes(CLIENT_SECRET));
+
   assert.equal(setCookie.length, 1);
   assert.ok(stateCookie.startsWith(`${STATE_COOKIE}=`));
   const cookieHeader = setCookie[0];
@@ -91,43 +120,120 @@ test('login redirects to GitHub with client id, callback URL and state, and sets
   assert.match(cookieHeader, /Secure/);
   assert.match(cookieHeader, /SameSite=Lax/);
   assert.match(cookieHeader, /Max-Age=600/);
-  const cookieValue = decodeURIComponent(stateCookie.slice(`${STATE_COOKIE}=`.length));
-  assert.ok(cookieValue.startsWith(`${state}.`));
+
+  const parsed = decodeStateCookie(cookieValue, SECRET);
+  assert.ok(parsed, 'state cookie must be signed and readable');
+  assert.equal(parsed.state, state);
+  assert.equal(parsed.returnTo, '/submit');
+  assert.equal(codeChallenge(parsed.codeVerifier), challenge);
+  assert.equal(cookieValue.split('.').length, 4);
+  assert.equal(stateMatches(cookieValue, state, SECRET), true);
+  assert.equal(stateMatches(cookieValue, 'wrong-state', SECRET), false);
+  assert.equal(stateMatches(cookieValue, state, 'wrong-secret'), false);
+  assert.equal(stateMatches(`${cookieValue}x`, state, SECRET), false);
 });
 
-test('login sanitises returnTo so it cannot redirect to another site', async () => {
+test('login sanitises returnTo and keeps it in the state cookie, blocking backslashes and control characters', async () => {
   for (const [input, expected] of [
     ['//evil.com/path', '/'],
     ['https://evil.com/path', '/'],
     ['/\\evil.com', '/'],
+    ['/%5cevil.com', '/'],
+    ['/foo\tbar', '/'],
+    ['/foo\nbar', '/'],
+    ['/foo\rbar', '/'],
+    ['/%0aevil', '/'],
+    ['/..//evil.com', '/'],
+    ['/%2e%2e//evil.com', '/'],
     ['', '/'],
     ['/account/submissions?x=1', '/account/submissions?x=1'],
   ] as const) {
-    const { stateCookie } = await startLogin(input);
-    const cookieValue = stateCookie.slice(`${STATE_COOKIE}=`.length);
-    const encoded = cookieValue.split('.')[1];
-    const decoded = Buffer.from(encoded, 'base64url').toString('utf8');
-    assert.equal(decoded, expected, `returnTo ${input}`);
+    const { cookieValue } = await startLogin(input);
+    const parsed = decodeStateCookie(cookieValue, SECRET);
+    assert.ok(parsed, `state cookie for ${JSON.stringify(input)}`);
+    assert.equal(parsed.returnTo, expected, `returnTo ${JSON.stringify(input)}`);
   }
 });
 
-test('login returns 503 when the OAuth settings are missing and 405 for other methods', async () => {
-  const missing = await LOGIN(new Request(`${BASE}/api/auth/login`), {
+test('login returns 503 when settings or AUTH_BASE_URL are missing or invalid, and allows localhost fallback only', async () => {
+  const nonLocal = new Request(`${BASE}/api/auth/login`);
+  const missing = await LOGIN(nonLocal, {
     clientId: null,
     clientSecret: null,
     sessionSecret: null,
   });
   assert.equal(missing.status, 503);
   assert.equal((await missing.json()).ok, false);
+
+  for (const baseUrl of [null, 'not a url', 'ftp://example.com', 'https://example.com/path', 'https://user:pass@example.com']) {
+    const response = await LOGIN(nonLocal, deps({ baseUrl }));
+    assert.equal(response.status, 503, String(baseUrl));
+  }
+
+  const local = await LOGIN(
+    new Request(`${HTTP_BASE}/api/auth/login?returnTo=/submit`),
+    deps({ baseUrl: null }),
+  );
+  assert.equal(local.status, 302);
+  const localLocation = new URL(local.headers.get('location') ?? '');
+  assert.equal(localLocation.searchParams.get('redirect_uri'), `${HTTP_BASE}/api/auth/callback`);
+  const localCookie = local.headers.getSetCookie()[0];
+  assert.match(localCookie, /Path=\/api\/auth/);
+  assert.match(localCookie, /HttpOnly/);
+  assert.doesNotMatch(localCookie, /Secure/);
+  assert.match(localCookie, /Max-Age=600/);
+
+  const badLocal = await LOGIN(new Request(`${HTTP_BASE}/api/auth/login`), deps({ baseUrl: 'not a url' }));
+  assert.equal(badLocal.status, 503);
+
   const wrongMethod = await LOGIN(new Request(`${BASE}/api/auth/login`, { method: 'POST' }), deps());
   assert.equal(wrongMethod.status, 405);
   assert.equal(wrongMethod.headers.get('allow'), 'GET');
 });
 
-test('callback checks state, exchanges the code once, reads the user and sets the session cookie', async () => {
+test('cookies omit Secure when AUTH_BASE_URL is http', async () => {
+  const calls: FetchCall[] = [];
+  const fetchImpl = fakeGithub({ calls });
+  const login = await startLogin('/account/submissions', { baseUrl: HTTP_BASE, fetch: fetchImpl }, HTTP_BASE);
+  assert.equal(login.response.status, 302);
+  assert.doesNotMatch(login.setCookie[0], /Secure/);
+
+  const callback = await CALLBACK(
+    new Request(`${HTTP_BASE}/api/auth/callback?code=gh-code&state=${login.state}`, {
+      headers: { cookie: login.stateCookie },
+    }),
+    deps({ baseUrl: HTTP_BASE, fetch: fetchImpl }),
+  );
+  assert.equal(callback.status, 302);
+  assert.equal(callback.headers.get('location'), `${HTTP_BASE}/account/submissions`);
+  const cookies = callback.headers.getSetCookie();
+  const sessionCookie = cookies.find((value) => value.startsWith(`${SESSION_COOKIE}=`));
+  const clearedState = cookies.find((value) => value.startsWith(`${STATE_COOKIE}=`));
+  assert.ok(sessionCookie);
+  assert.ok(clearedState);
+  assert.doesNotMatch(sessionCookie, /Secure/);
+  assert.doesNotMatch(clearedState, /Secure/);
+});
+
+test('AUTH_BASE_URL wins over the request host for redirect_uri and the post-login redirect', async () => {
+  const login = await startLogin('/submit', {}, 'https://wrong.example');
+  assert.equal(login.location.searchParams.get('redirect_uri'), `${BASE}/api/auth/callback`);
+  const callback = await CALLBACK(
+    new Request(`https://wrong.example/api/auth/callback?code=gh-code&state=${login.state}`, {
+      headers: { cookie: login.stateCookie },
+    }),
+    deps(),
+  );
+  assert.equal(callback.status, 302);
+  assert.equal(callback.headers.get('location'), `${BASE}/submit`);
+});
+
+test('callback checks state, exchanges the code with PKCE, reads the user and sets the session cookie', async () => {
   const calls: FetchCall[] = [];
   const fetchImpl = fakeGithub({ calls });
   const login = await startLogin('/account/submissions', { fetch: fetchImpl });
+  const parsed = decodeStateCookie(login.cookieValue, SECRET);
+  assert.ok(parsed);
   const callback = await CALLBACK(
     new Request(`${BASE}/api/auth/callback?code=gh-code&state=${login.state}`, {
       headers: { cookie: login.stateCookie },
@@ -135,7 +241,7 @@ test('callback checks state, exchanges the code once, reads the user and sets th
     deps({ fetch: fetchImpl }),
   );
   assert.equal(callback.status, 302);
-  assert.equal(callback.headers.get('location'), '/account/submissions');
+  assert.equal(callback.headers.get('location'), `${BASE}/account/submissions`);
   assert.equal(callback.headers.get('cache-control'), 'no-store');
   const cookies = callback.headers.getSetCookie();
   assert.equal(cookies.length, 2);
@@ -149,6 +255,8 @@ test('callback checks state, exchanges the code once, reads the user and sets th
   assert.match(sessionCookie, /SameSite=Lax/);
   assert.match(sessionCookie, /Max-Age=2592000/);
   assert.match(clearedState, /Max-Age=0/);
+  assert.match(clearedState, /Path=\/api\/auth/);
+  assert.match(clearedState, /Secure/);
   assert.ok(!sessionCookie.includes(CLIENT_SECRET));
   assert.ok(!callback.headers.get('location')?.includes('gho_secret_token'));
 
@@ -167,12 +275,17 @@ test('callback checks state, exchanges the code once, reads the user and sets th
   assert.equal(body.get('client_secret'), CLIENT_SECRET);
   assert.equal(body.get('code'), 'gh-code');
   assert.equal(body.get('redirect_uri'), `${BASE}/api/auth/callback`);
+  assert.equal(body.get('code_verifier'), parsed.codeVerifier);
+  assert.equal(
+    codeChallenge(body.get('code_verifier') ?? ''),
+    login.location.searchParams.get('code_challenge'),
+  );
   assert.equal(calls[1].url, 'https://api.github.com/user');
   const userHeaders = calls[1].init?.headers as Record<string, string>;
   assert.equal(userHeaders.authorization, 'Bearer gho_secret_token');
 });
 
-test('callback refuses a missing, wrong or stale state and a missing code with 400', async () => {
+test('callback refuses a missing, wrong or stale state and a missing code with 400 and clears the state cookie', async () => {
   const login = await startLogin('/submit');
   const cases: Array<[Request, string]> = [
     [new Request(`${BASE}/api/auth/callback?code=abc&state=${login.state}`), 'no cookie'],
@@ -201,6 +314,12 @@ test('callback refuses a missing, wrong or stale state and a missing code with 4
       }),
       'garbage cookie',
     ],
+    [
+      new Request(`${BASE}/api/auth/callback?code=abc&state=${login.state}`, {
+        headers: { cookie: `${STATE_COOKIE}=${login.cookieValue}x` },
+      }),
+      'tampered signature',
+    ],
   ];
   let fetched = 0;
   const neverFetch = (async () => {
@@ -212,11 +331,14 @@ test('callback refuses a missing, wrong or stale state and a missing code with 4
     assert.equal(response.status, 400, label);
     assert.match(response.headers.get('content-type') ?? '', /text\/html/);
     assert.equal(response.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE}=`)), false, label);
+    const cleared = clearedStateCookie(response);
+    assert.ok(cleared, `${label}: state cookie must be cleared`);
+    assert.match(cleared, /Max-Age=0/);
   }
   assert.equal(fetched, 0);
 });
 
-test('callback returns 502 when GitHub fails, never sets a session and does not leak secrets', async () => {
+test('callback returns 502 when GitHub fails, never sets a session, clears the state cookie and does not leak secrets', async () => {
   const login = await startLogin('/submit');
   const callbackRequest = () =>
     new Request(`${BASE}/api/auth/callback?code=gh-code&state=${login.state}`, {
@@ -238,20 +360,38 @@ test('callback returns 502 when GitHub fails, never sets a session and does not 
     const response = await CALLBACK(callbackRequest(), deps(extra));
     assert.equal(response.status, 502, JSON.stringify(extra));
     assert.equal(response.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE}=`)), false);
+    const cleared = clearedStateCookie(response);
+    assert.ok(cleared, 'state cookie must be cleared on 502');
+    assert.match(cleared, /Max-Age=0/);
     const text = await response.text();
     assert.ok(!text.includes(CLIENT_SECRET));
     assert.ok(!text.includes('gho_secret_token'));
   }
 });
 
-test('callback returns 503 when sign-in is not set up', async () => {
-  const response = await CALLBACK(new Request(`${BASE}/api/auth/callback?code=abc&state=x`), {
-    clientId: null,
-    clientSecret: null,
-    sessionSecret: null,
-  });
-  assert.equal(response.status, 503);
-  assert.match(response.headers.get('content-type') ?? '', /text\/html/);
+test('callback returns 503 when sign-in or AUTH_BASE_URL is not set up and clears the state cookie', async () => {
+  for (const extra of [
+    { clientId: null, clientSecret: null, sessionSecret: null, baseUrl: null },
+    { baseUrl: null },
+  ]) {
+    const response = await CALLBACK(
+      new Request(`${BASE}/api/auth/callback?code=abc&state=x`),
+      deps(extra),
+    );
+    assert.equal(response.status, 503, JSON.stringify(extra));
+    assert.match(response.headers.get('content-type') ?? '', /text\/html/);
+    const cleared = clearedStateCookie(response);
+    assert.ok(cleared);
+    assert.match(cleared, /Max-Age=0/);
+  }
+
+  const wrongMethod = await CALLBACK(
+    new Request(`${BASE}/api/auth/callback`, { method: 'POST' }),
+    deps(),
+  );
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get('allow'), 'GET');
+  assert.match(clearedStateCookie(wrongMethod) ?? '', /Max-Age=0/);
 });
 
 test('me returns the signed-in user or null', async () => {
@@ -270,6 +410,7 @@ test('me returns the signed-in user or null', async () => {
 
   const signedIn = await ME(new Request(`${BASE}/api/auth/me`, { headers: { cookie: sessionCookie } }), {
     sessionSecret: SECRET,
+    baseUrl: BASE,
     now: () => NOW,
   });
   assert.equal(signedIn.status, 200);
@@ -278,40 +419,66 @@ test('me returns the signed-in user or null', async () => {
     user: { id: '1234567', login: 'jason', avatar: 'https://avatars.example/jason.png' },
   });
 
-  const signedOut = await ME(new Request(`${BASE}/api/auth/me`), { sessionSecret: SECRET, now: () => NOW });
+  const signedOut = await ME(new Request(`${BASE}/api/auth/me`), {
+    sessionSecret: SECRET,
+    baseUrl: BASE,
+    now: () => NOW,
+  });
   assert.deepEqual(await signedOut.json(), { user: null });
 
   const badCookie = await ME(
     new Request(`${BASE}/api/auth/me`, { headers: { cookie: `${SESSION_COOKIE}=forged.value` } }),
-    { sessionSecret: SECRET, now: () => NOW },
+    { sessionSecret: SECRET, baseUrl: BASE, now: () => NOW },
   );
   assert.deepEqual(await badCookie.json(), { user: null });
 
   const noSecret = await ME(new Request(`${BASE}/api/auth/me`, { headers: { cookie: sessionCookie } }), {
     sessionSecret: null,
+    baseUrl: BASE,
     now: () => NOW,
   });
   assert.deepEqual(await noSecret.json(), { user: null });
 
-  const wrongMethod = await ME(new Request(`${BASE}/api/auth/me`, { method: 'POST' }), { sessionSecret: SECRET });
+  const wrongMethod = await ME(new Request(`${BASE}/api/auth/me`, { method: 'POST' }), {
+    sessionSecret: SECRET,
+    baseUrl: BASE,
+  });
   assert.equal(wrongMethod.status, 405);
   assert.equal(wrongMethod.headers.get('allow'), 'GET');
+
+  const noBase = await ME(new Request(`${BASE}/api/auth/me`, { headers: { cookie: sessionCookie } }), {
+    sessionSecret: SECRET,
+    baseUrl: null,
+    now: () => NOW,
+  });
+  assert.equal(noBase.status, 503);
+
+  const local = await ME(
+    new Request(`${HTTP_BASE}/api/auth/me`, { headers: { cookie: sessionCookie } }),
+    { sessionSecret: SECRET, baseUrl: null, now: () => NOW },
+  );
+  assert.equal(local.status, 200);
+  assert.deepEqual(await local.json(), {
+    user: { id: '1234567', login: 'jason', avatar: 'https://avatars.example/jason.png' },
+  });
 });
 
-test('logout clears the session cookie and refuses a cross-site origin', async () => {
-  const ok = await LOGOUT(new Request(`${BASE}/api/auth/logout`, { method: 'POST' }), deps());
+test('logout clears the session cookie, needs Origin and AUTH_BASE_URL, and omits Secure on http', async () => {
+  const ok = await LOGOUT(
+    new Request(`${BASE}/api/auth/logout`, { method: 'POST', headers: { origin: BASE } }),
+    deps(),
+  );
   assert.equal(ok.status, 200);
   assert.deepEqual(await ok.json(), { ok: true });
   const cleared = ok.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
   assert.ok(cleared);
   assert.match(cleared, /Max-Age=0/);
   assert.match(cleared, /Path=\//);
+  assert.match(cleared, /Secure/);
 
-  const sameOrigin = await LOGOUT(
-    new Request(`${BASE}/api/auth/logout`, { method: 'POST', headers: { origin: BASE } }),
-    deps(),
-  );
-  assert.equal(sameOrigin.status, 200);
+  const missingOrigin = await LOGOUT(new Request(`${BASE}/api/auth/logout`, { method: 'POST' }), deps());
+  assert.equal(missingOrigin.status, 403);
+  assert.equal(missingOrigin.headers.getSetCookie().length, 0);
 
   const crossSite = await LOGOUT(
     new Request(`${BASE}/api/auth/logout`, { method: 'POST', headers: { origin: 'https://evil.example' } }),
@@ -319,6 +486,22 @@ test('logout clears the session cookie and refuses a cross-site origin', async (
   );
   assert.equal(crossSite.status, 403);
   assert.equal(crossSite.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE}=`)), false);
+
+  const noBase = await LOGOUT(
+    new Request(`${BASE}/api/auth/logout`, { method: 'POST', headers: { origin: BASE } }),
+    deps({ baseUrl: null }),
+  );
+  assert.equal(noBase.status, 503);
+  assert.equal(noBase.headers.getSetCookie().length, 0);
+
+  const httpOk = await LOGOUT(
+    new Request(`${HTTP_BASE}/api/auth/logout`, { method: 'POST', headers: { origin: HTTP_BASE } }),
+    deps({ baseUrl: HTTP_BASE }),
+  );
+  assert.equal(httpOk.status, 200);
+  const httpCleared = httpOk.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  assert.ok(httpCleared);
+  assert.doesNotMatch(httpCleared, /Secure/);
 
   const wrongMethod = await LOGOUT(new Request(`${BASE}/api/auth/logout`), deps());
   assert.equal(wrongMethod.status, 405);
