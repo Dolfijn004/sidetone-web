@@ -36,8 +36,17 @@ themes page fetches it in the browser from `GET /api/themes` on every visit.
 Only submissions with status `approved` in the Vercel Blob store are returned.
 
 Each public item has `id`, `name`, `author`, `description`, `tags`,
-`uploadedAt` and `downloadUrl` (`/api/themes/<id>/file`). There are no preview
-colours in the store yet, so cards show the text and the download button.
+`uploadedAt`, `downloadUrl` (`/api/themes/<id>/file`) and a small `preview`
+object. `preview` holds `base` (`dark` or `light`) and six colours read from
+the stored `.sbtheme` file: `background` (`--bg`), `surface` (`--surface`),
+`text` (`--text`), `muted` (`--muted`), `border` (`--line`) and `accent`
+(`--accent`). It never returns all 71 tokens.
+
+Only `#rgb`, `#rrggbb` and `#rrggbbaa` values are accepted for the preview.
+A missing or other value falls back to the base theme colour (Dark or Light),
+and a broken file still lists with the base colours, so one bad file never
+blanks the gallery. The card draws its small app mock-up from these six
+colours; it does not read token values in the browser.
 
 - `GET /api/themes/<id>/file` streams the stored `.sbtheme` file as an
   attachment only when that submission is `approved`. The file name in
@@ -103,7 +112,7 @@ How the endpoint works:
   (`413`). The file itself must stay under 64 KB (`413`).
 - The file must end in `.sbtheme` (`415`). It is checked with the same rules
   as the browser: valid JSON, `format: "sidetone-theme"`, version 1 or 2,
-  the 16 required core colour tokens, only the 71 known colour tokens, valid
+  the 16 required core tokens, only the 71 known colour tokens, valid
   colour values, plain-text name and description, and the shapes of
   `accentFrom`, `id` and `snippets` (`400`).
 - The form fields get the same checks as the browser: theme name and maker
@@ -188,13 +197,18 @@ itself when the theme is imported.
   listed theme uses; the 12 reference themes in `content/sidetone/themes.ts`
   still hold all 71 colour tokens; validator rules match the importer.
 - `tests/gallery.test.ts`: the themes page renders the loading state, the
-  empty state with the submit link and a zero count, and shows only tag
-  filters used by the listed themes.
+  empty state with the submit link and a zero count, the preview mock-up from
+  the preview colours, and shows only tag filters used by the listed themes.
 - `tests/public-themes.test.ts`: `GET /api/themes` lists only approved themes
-  with public fields only; a pending, rejected, unknown or malformed id gets
-  404; an approved file downloads as an attachment; public API replies are
-  parsed safely; the Blob store reads private blobs and overwrites
-  `meta.json` in place.
+  with the public fields and the small preview; preview tokens come from the
+  stored file, bad tokens fall back per field, a broken or missing file still
+  lists; a pending, rejected, unknown or malformed id gets 404; an approved
+  file downloads as an attachment; public API replies are parsed safely; the
+  Blob store reads private blobs and overwrites `meta.json` in place.
+- `tests/theme-preview.test.ts`: the preview reader accepts only `#rgb`,
+  `#rrggbb` and `#rrggbbaa`; non-hex, malformed or missing values fall back
+  to the base theme colours; broken files never throw; extra tokens are
+  never copied into the preview.
 - `tests/review-server.test.ts`: the review key check (401, 503),
   `GET /api/review/list` order and metadata, status validation (400, 404),
   and that an approval persists, publishes the theme and its file, and that

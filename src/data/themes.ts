@@ -1,16 +1,16 @@
 export type ThemeTag = 'Dark' | 'Light' | 'Colourful' | 'Calm' | 'Minimal' | 'High contrast' | 'Retro';
 
-export type PreviewTokens = {
-  '--bg': string;
-  '--sidebar': string;
-  '--surface': string;
-  '--surface-2': string;
-  '--line': string;
-  '--text': string;
-  '--muted': string;
-  '--accent': string;
-  '--accent-soft': string;
-  '--accent-text': string;
+export type ThemeBase = 'dark' | 'light';
+
+/** Small set of colours a gallery card needs to draw its mock-up. */
+export type ThemePreview = {
+  base: ThemeBase;
+  background: string;
+  surface: string;
+  text: string;
+  muted: string;
+  border: string;
+  accent: string;
 };
 
 /** A theme shown on the gallery page, loaded from the store at runtime. */
@@ -24,8 +24,7 @@ export type GalleryTheme = {
   /** Download path on this site, from the public themes API. */
   file: string;
   uploadedAt: string;
-  /** Optional preview colours. Stored submissions do not include these yet. */
-  tokens?: PreviewTokens;
+  preview: ThemePreview;
 };
 
 /** Approved theme record returned by `GET /api/themes`. */
@@ -37,6 +36,7 @@ export type PublicTheme = {
   tags: ThemeTag[];
   uploadedAt: string;
   downloadUrl: string;
+  preview: ThemePreview;
 };
 
 /** Tags a maker can pick on the submit form. */

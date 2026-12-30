@@ -129,7 +129,7 @@ export default function GalleryPage({ themes: injected }: GalleryPageProps = {})
             <div className="theme-grid">
               {results.map((theme) => (
                 <article className="theme-card" key={theme.id}>
-                  {theme.tokens && <ThemePreview tokens={theme.tokens} name={theme.name} />}
+                  <ThemePreview preview={theme.preview} name={theme.name} />
                   <div className="theme-card-body">
                     <h2 className="theme-name">{theme.name}</h2>
                     <p className="theme-maker">by {theme.maker}</p>

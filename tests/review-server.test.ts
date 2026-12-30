@@ -146,6 +146,8 @@ test('approving a theme persists and publishes it; setting it back to pending hi
     publicBody.map((entry: { id: string }) => entry.id),
     [ID_B, ID_A],
   );
+  assert.equal(publicBody[0].preview.base, 'dark');
+  assert.equal(publicBody[0].preview.background, '#0b0d12');
   const download = await GET_THEME_FILE(new Request(`http://localhost/api/themes/${ID_A}/file`), deps);
   assert.equal(download.status, 200);
   assert.equal(download.headers.get('content-disposition'), 'attachment; filename="Theme 1.sbtheme"');

@@ -2,11 +2,23 @@ import { jsonResponse } from '../../src/lib/apiResponse.js';
 import {
   resolveThemeStore,
   type StoredThemeMeta,
+  type ThemeStore,
   type ThemeStoreDeps,
 } from '../../src/lib/themeStore.js';
-import { SUBMIT_TAGS, type PublicTheme, type ThemeTag } from '../../src/data/themes.js';
+import { normalizeThemePreview, previewFromThemeFile } from '../../src/lib/themePreview.js';
+import { SUBMIT_TAGS, type PublicTheme, type ThemePreview, type ThemeTag } from '../../src/data/themes.js';
 
-function toPublicTheme(meta: StoredThemeMeta): PublicTheme {
+async function readPreview(store: ThemeStore, meta: StoredThemeMeta): Promise<ThemePreview> {
+  try {
+    const file = await store.readFile(meta.id);
+    if (!file) return normalizeThemePreview({ base: meta.theme?.base });
+    return previewFromThemeFile(await new Response(file.stream).text());
+  } catch {
+    return normalizeThemePreview({ base: meta.theme?.base });
+  }
+}
+
+function toPublicTheme(meta: StoredThemeMeta, preview: ThemePreview): PublicTheme {
   return {
     id: meta.id,
     name: meta.themeName,
@@ -15,6 +27,7 @@ function toPublicTheme(meta: StoredThemeMeta): PublicTheme {
     tags: meta.tags.filter((tag): tag is ThemeTag => (SUBMIT_TAGS as readonly string[]).includes(tag)),
     uploadedAt: meta.uploadedAt,
     downloadUrl: `/api/themes/${meta.id}/file`,
+    preview,
   };
 }
 
@@ -28,7 +41,10 @@ export async function GET(request: Request, deps: ThemeStoreDeps = {}): Promise<
   }
   try {
     const metas = await store.listMetas();
-    const themes = metas.filter((meta) => meta.status === 'approved').map(toPublicTheme);
+    const approved = metas.filter((meta) => meta.status === 'approved');
+    const themes = await Promise.all(
+      approved.map(async (meta) => toPublicTheme(meta, await readPreview(store, meta))),
+    );
     return jsonResponse(200, themes);
   } catch (error) {
     console.error(

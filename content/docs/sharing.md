@@ -38,3 +38,5 @@ If something is wrong, the form shows the error and nothing is sent. The thanks 
 Your file and form details are stored privately. The submission gets a random id and the status `pending`. There is no public list of submissions and no public read link.
 
 Every theme is checked by hand before it appears in the gallery. A reviewer can mark a submission `approved` or `rejected`. Only approved themes show in the gallery on the themes page and can be downloaded there. If a theme is set back to `pending` or `rejected`, it disappears from the gallery and its download link stops working.
+
+The gallery card draws a small preview from six colours in your theme file: `--bg`, `--surface`, `--text`, `--muted`, `--line` and `--accent`. The preview accepts `#rgb`, `#rrggbb` and `#rrggbbaa` colour values. If one of these values is missing or uses another form, the card uses the base theme colour for that part instead.

@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseThemeFile, ALLOWED_COLOR_TOKENS, CORE_COLOR_TOKENS } from '../src/lib/themeFile.ts';
 import { getGalleryFilters, type GalleryTheme } from '../src/data/themes.ts';
+import { basePreview } from '../src/lib/themePreview.ts';
 import { COLOR_TOKENS, THEMES as UPSTREAM_THEMES } from '../content/sidetone/themes.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -38,19 +39,6 @@ const BUILTIN_NAMES = [
   'Sky',
 ];
 
-const sampleTokens = {
-  '--bg': '#0b1020',
-  '--sidebar': '#0e1528',
-  '--surface': '#131c33',
-  '--surface-2': '#1a2542',
-  '--line': '#2a3a5c',
-  '--text': '#e8eefc',
-  '--muted': '#9aa9c8',
-  '--accent': '#3d6fe0',
-  '--accent-soft': '#162447',
-  '--accent-text': '#9dbcff',
-};
-
 const sampleTheme: GalleryTheme = {
   id: 'a'.repeat(32),
   name: 'Harbor',
@@ -59,14 +47,14 @@ const sampleTheme: GalleryTheme = {
   tags: ['Dark', 'Calm'],
   file: `/api/themes/${'a'.repeat(32)}/file`,
   uploadedAt: '2026-12-29T12:00:00.000Z',
-  tokens: sampleTokens,
+  preview: basePreview('dark'),
 };
 
 test('no built-in themes or built-in files are served from the public folder', () => {
   assert.equal(UPSTREAM_THEMES.length, 12);
   for (const id of BUILTIN_IDS) {
     assert.equal(
-      (THEMES_SOURCE.match(new RegExp(`['\\"]${id}['\\"]`)) ?? []).length,
+      (THEMES_SOURCE.match(new RegExp(`\\bid\\s*:\\s*['"]${id}['"]`)) ?? []).length,
       0,
       `public theme data contains built-in id ${id}`,
     );

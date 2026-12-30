@@ -1,29 +1,29 @@
-import type { PreviewTokens } from '../data/themes';
+import type { ThemePreview as ThemePreviewColors } from '../data/themes';
 
 type Props = {
-  tokens: PreviewTokens;
+  preview: ThemePreviewColors;
   name: string;
 };
 
-/** A small Sidetone window drawn in a theme's own colours. */
-export default function ThemePreview({ tokens, name }: Props) {
+/** A small Sidetone window drawn in a theme's own preview colours. */
+export default function ThemePreview({ preview, name }: Props) {
   return (
     <div
       className="preview"
       role="img"
       aria-label={`Preview of Sidetone in the ${name} theme`}
+      data-base={preview.base}
       style={
         {
-          '--p-bg': tokens['--bg'],
-          '--p-sidebar': tokens['--sidebar'],
-          '--p-surface': tokens['--surface'],
-          '--p-surface-2': tokens['--surface-2'],
-          '--p-line': tokens['--line'],
-          '--p-text': tokens['--text'],
-          '--p-muted': tokens['--muted'],
-          '--p-accent': tokens['--accent'],
-          '--p-accent-soft': tokens['--accent-soft'],
-          '--p-accent-text': tokens['--accent-text'],
+          '--p-bg': preview.background,
+          '--p-sidebar': preview.surface,
+          '--p-surface': preview.surface,
+          '--p-surface-2': preview.surface,
+          '--p-line': preview.border,
+          '--p-text': preview.text,
+          '--p-muted': preview.muted,
+          '--p-accent': preview.accent,
+          '--p-accent-soft': preview.border,
         } as React.CSSProperties
       }
     >

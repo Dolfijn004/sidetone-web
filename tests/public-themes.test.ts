@@ -11,6 +11,51 @@ const APPROVED_ID = 'b'.repeat(32);
 const REJECTED_ID = 'c'.repeat(32);
 const APPROVED_OLD_ID = 'd'.repeat(32);
 
+const GOOD_FILE = JSON.stringify({
+  format: 'sidetone-theme',
+  version: 2,
+  name: 'Harbor',
+  base: 'light',
+  tokens: {
+    '--bg': '#fafafa',
+    '--surface': '#ffffff',
+    '--text': '#111',
+    '--muted': '#555555',
+    '--line': '#cccccc',
+    '--accent': '#6f4bf0aa',
+    '--deck-play': '#ff00ff',
+  },
+});
+const BROKEN_FILE = '{"format":"sidetone-theme","tokens": ';
+
+const LIGHT_PREVIEW = {
+  base: 'light',
+  background: '#fafafa',
+  surface: '#ffffff',
+  text: '#111',
+  muted: '#555555',
+  border: '#cccccc',
+  accent: '#6f4bf0aa',
+};
+const DARK_FALLBACK = {
+  base: 'dark',
+  background: '#0b0d12',
+  surface: '#171b25',
+  text: '#e9edf6',
+  muted: '#8d97ab',
+  border: '#262c3a',
+  accent: '#6f4bf0',
+};
+const LIGHT_FALLBACK = {
+  base: 'light',
+  background: '#f3f5fa',
+  surface: '#ffffff',
+  text: '#141824',
+  muted: '#556074',
+  border: '#778297',
+  accent: '#5b3bd6',
+};
+
 function meta(id: string, status: 'pending' | 'approved' | 'rejected', extra: Record<string, unknown> = {}) {
   return {
     id,
@@ -32,11 +77,11 @@ function seedStore(): MemoryThemeStore {
   store.addMeta(meta(PENDING_ID, 'pending', { themeName: 'Pending Theme', uploadedAt: '2026-12-30T12:00:00.000Z' }));
   store.addFile(PENDING_ID, '{"pending":true}');
   store.addMeta(meta(APPROVED_ID, 'approved', { themeName: 'Harbor', uploadedAt: '2026-12-30T11:00:00.000Z' }));
-  store.addFile(APPROVED_ID, '{"format":"sidetone-theme"}');
+  store.addFile(APPROVED_ID, GOOD_FILE);
   store.addMeta(meta(REJECTED_ID, 'rejected', { themeName: 'Rejected Theme', uploadedAt: '2026-12-30T10:00:00.000Z' }));
   store.addFile(REJECTED_ID, '{"rejected":true}');
   store.addMeta(meta(APPROVED_OLD_ID, 'approved', { themeName: 'Older Theme', uploadedAt: '2026-12-29T09:00:00.000Z' }));
-  store.addFile(APPROVED_OLD_ID, '{"old":true}');
+  store.addFile(APPROVED_OLD_ID, BROKEN_FILE);
   return store;
 }
 
@@ -48,7 +93,7 @@ function fileRequest(id: string): Request {
   return new Request(`http://localhost/api/themes/${id}/file`, { method: 'GET' });
 }
 
-test('GET /api/themes returns only approved themes, newest first, with public fields only', async () => {
+test('GET /api/themes returns only approved themes, newest first, with a small preview', async () => {
   const store = seedStore();
   const response = await GET_THEMES(listRequest(), { store });
   assert.equal(response.status, 200);
@@ -67,6 +112,7 @@ test('GET /api/themes returns only approved themes, newest first, with public fi
     tags: ['Dark', 'Calm'],
     uploadedAt: '2026-12-30T11:00:00.000Z',
     downloadUrl: `/api/themes/${APPROVED_ID}/file`,
+    preview: LIGHT_PREVIEW,
   });
   assert.deepEqual(Object.keys(body[0]).sort(), [
     'author',
@@ -74,13 +120,75 @@ test('GET /api/themes returns only approved themes, newest first, with public fi
     'downloadUrl',
     'id',
     'name',
+    'preview',
     'tags',
     'uploadedAt',
   ]);
+  assert.deepEqual(Object.keys(body[0].preview).sort(), [
+    'accent',
+    'background',
+    'base',
+    'border',
+    'muted',
+    'surface',
+    'text',
+  ]);
+  assert.equal(body[1].id, APPROVED_OLD_ID);
+  assert.deepEqual(body[1].preview, DARK_FALLBACK, 'broken theme file must still list with fallback preview');
   const ids = body.map((theme: { id: string }) => theme.id);
   assert.ok(!ids.includes(PENDING_ID));
   assert.ok(!ids.includes(REJECTED_ID));
-  assert.ok(!JSON.stringify(body).includes('sidetone-theme'));
+  const serialized = JSON.stringify(body);
+  assert.ok(!serialized.includes('sidetone-theme'));
+  assert.ok(!serialized.includes('#ff00ff'), 'preview must not copy unrelated theme tokens');
+  assert.ok(!serialized.includes('--deck-play'));
+});
+
+test('preview falls back per bad token, uses the light base, and handles a missing file', async () => {
+  const store = new MemoryThemeStore();
+  const badId = 'e'.repeat(32);
+  const missingId = 'f'.repeat(32);
+  store.addMeta(meta(badId, 'approved', { uploadedAt: '2026-12-30T12:00:00.000Z' }));
+  store.addFile(
+    badId,
+    JSON.stringify({
+      format: 'sidetone-theme',
+      version: 2,
+      name: 'Bad Tokens',
+      base: 'light',
+      tokens: {
+        '--bg': '#abc',
+        '--surface': 'rgb(255, 255, 255)',
+        '--text': 'red',
+        '--muted': '#12',
+        '--line': 'var(--x)',
+        '--accent': '#11223344',
+        '--ok': '#00ff00',
+      },
+    }),
+  );
+  store.addMeta(
+    meta(missingId, 'approved', {
+      uploadedAt: '2026-12-30T11:00:00.000Z',
+      theme: { name: 'No File', version: 2, base: 'light' },
+    }),
+  );
+
+  const response = await GET_THEMES(listRequest(), { store });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.length, 2);
+  assert.deepEqual(body[0].preview, {
+    base: 'light',
+    background: '#abc',
+    surface: LIGHT_FALLBACK.surface,
+    text: LIGHT_FALLBACK.text,
+    muted: LIGHT_FALLBACK.muted,
+    border: LIGHT_FALLBACK.border,
+    accent: '#11223344',
+  });
+  assert.deepEqual(body[1].preview, LIGHT_FALLBACK);
+  assert.ok(!JSON.stringify(body).includes('#00ff00'));
 });
 
 test('a pending, rejected, unknown or malformed theme id returns 404 for its file', async () => {
@@ -97,6 +205,7 @@ test('a pending, rejected, unknown or malformed theme id returns 404 for its fil
 test('an approved theme file downloads as an attachment with the theme name', async () => {
   const store = seedStore();
   store.addMeta(meta(APPROVED_ID, 'approved', { themeName: 'My "Harbor" Theme' }));
+  store.addFile(APPROVED_ID, '{"format":"sidetone-theme"}');
   const response = await GET_THEME_FILE(fileRequest(APPROVED_ID), { store });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8');
@@ -112,7 +221,7 @@ test('public endpoints return 503 when the blob token is not set', async () => {
   assert.equal(file.status, 503);
 });
 
-test('the gallery parser keeps valid API records and the page maps them', () => {
+test('the gallery parser keeps valid API records, validates previews and maps them', () => {
   const parsed = parsePublicThemes([
     {
       id: 'abc',
@@ -122,12 +231,51 @@ test('the gallery parser keeps valid API records and the page maps them', () => 
       tags: ['Dark', 'Nope', 'Calm'],
       uploadedAt: '2026-12-29T12:00:00.000Z',
       downloadUrl: '/api/themes/abc/file',
+      preview: LIGHT_PREVIEW,
+    },
+    {
+      id: 'bad-preview',
+      name: 'Broken Colors',
+      author: 'A',
+      description: '',
+      tags: [],
+      uploadedAt: '2026-12-29T12:00:00.000Z',
+      downloadUrl: '/api/themes/bad-preview/file',
+      preview: {
+        base: 'light',
+        background: 'red',
+        surface: 'rgb(1, 2, 3)',
+        text: '#111',
+        muted: '#12',
+        border: 'url(x)',
+        accent: '#ABC',
+      },
+    },
+    {
+      id: 'no-preview',
+      name: 'No Preview',
+      author: 'A',
+      description: '',
+      tags: [],
+      uploadedAt: '2026-12-29T12:00:00.000Z',
+      downloadUrl: '/api/themes/no-preview/file',
     },
     { id: '', name: 'Broken' },
     { id: 'x', name: 'Bad URL', author: 'A', description: '', tags: [], uploadedAt: 'x', downloadUrl: 'https://evil.test' },
   ]);
-  assert.equal(parsed.length, 1);
+  assert.equal(parsed.length, 3);
   assert.deepEqual(parsed[0].tags, ['Dark', 'Calm']);
+  assert.deepEqual(parsed[0].preview, LIGHT_PREVIEW);
+  assert.deepEqual(parsed[1].preview, {
+    base: 'light',
+    background: LIGHT_FALLBACK.background,
+    surface: LIGHT_FALLBACK.surface,
+    text: '#111',
+    muted: LIGHT_FALLBACK.muted,
+    border: LIGHT_FALLBACK.border,
+    accent: '#abc',
+  });
+  assert.deepEqual(parsed[2].preview, DARK_FALLBACK);
   assert.deepEqual(toGalleryThemes(parsed), [
     {
       id: 'abc',
@@ -137,6 +285,35 @@ test('the gallery parser keeps valid API records and the page maps them', () => 
       tags: ['Dark', 'Calm'],
       file: '/api/themes/abc/file',
       uploadedAt: '2026-12-29T12:00:00.000Z',
+      preview: LIGHT_PREVIEW,
+    },
+    {
+      id: 'bad-preview',
+      name: 'Broken Colors',
+      maker: 'A',
+      description: '',
+      tags: [],
+      file: '/api/themes/bad-preview/file',
+      uploadedAt: '2026-12-29T12:00:00.000Z',
+      preview: {
+        base: 'light',
+        background: LIGHT_FALLBACK.background,
+        surface: LIGHT_FALLBACK.surface,
+        text: '#111',
+        muted: LIGHT_FALLBACK.muted,
+        border: LIGHT_FALLBACK.border,
+        accent: '#abc',
+      },
+    },
+    {
+      id: 'no-preview',
+      name: 'No Preview',
+      maker: 'A',
+      description: '',
+      tags: [],
+      file: '/api/themes/no-preview/file',
+      uploadedAt: '2026-12-29T12:00:00.000Z',
+      preview: DARK_FALLBACK,
     },
   ]);
 });

@@ -29,6 +29,15 @@ const sampleTheme: GalleryTheme = {
   tags: ['Dark', 'Calm'],
   file: `/api/themes/${'a'.repeat(32)}/file`,
   uploadedAt: '2026-12-29T12:00:00.000Z',
+  preview: {
+    base: 'dark',
+    background: '#0b1020',
+    surface: '#131c33',
+    text: '#e8eefc',
+    muted: '#9aa9c8',
+    border: '#2a3a5c',
+    accent: '#3d6fe0',
+  },
 };
 
 function renderGallery(themes?: readonly GalleryTheme[]): string {
@@ -69,6 +78,22 @@ test('the themes page shows only the tag filters used by listed community themes
   assert.match(html, />Calm<\/button>/);
   for (const hidden of ['Light', 'Colourful', 'Minimal', 'High contrast', 'Retro']) {
     assert.ok(!html.includes(`>${hidden}</button>`), `unused tag filter ${hidden} is shown`);
+  }
+});
+
+test('a theme card draws the preview mock-up from the preview colours', () => {
+  const html = renderGallery([sampleTheme]);
+  assert.match(html, /class="preview"/);
+  assert.match(html, /aria-label="Preview of Sidetone in the Harbor theme"/);
+  assert.match(html, /data-base="dark"/);
+  assert.match(html, /--p-bg:#0b1020/);
+  assert.match(html, /--p-surface:#131c33/);
+  assert.match(html, /--p-line:#2a3a5c/);
+  assert.match(html, /--p-text:#e8eefc/);
+  assert.match(html, /--p-muted:#9aa9c8/);
+  assert.match(html, /--p-accent:#3d6fe0/);
+  for (const part of ['preview-window', 'preview-bar', 'preview-side', 'preview-main', 'preview-pad']) {
+    assert.ok(html.includes(part), `preview mock-up misses ${part}`);
   }
 });
 

@@ -1,4 +1,5 @@
 import { SUBMIT_TAGS, type GalleryTheme, type PublicTheme, type ThemeTag } from '../data/themes';
+import { normalizeThemePreview } from './themePreview';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -35,6 +36,7 @@ export function parsePublicThemes(data: unknown): PublicTheme[] {
       tags: cleanTags,
       uploadedAt,
       downloadUrl,
+      preview: normalizeThemePreview(item.preview),
     });
   }
   return themes;
@@ -49,6 +51,7 @@ export function toGalleryThemes(themes: readonly PublicTheme[]): GalleryTheme[] 
     tags: theme.tags,
     file: theme.downloadUrl,
     uploadedAt: theme.uploadedAt,
+    preview: theme.preview,
   }));
 }
 
