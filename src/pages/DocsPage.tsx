@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import docsData from '../generated/docs.json';
 import { renderMarkdown } from '../lib/markdown';
+import { buildBreadcrumb } from '../lib/breadcrumb';
 
 type DocPage = (typeof docsData.pages)[number];
 type DocGroup = (typeof docsData.groups)[number];
@@ -112,6 +113,7 @@ export default function DocsPage() {
   const treeToggleRef = useRef<HTMLButtonElement>(null);
 
   const html = useMemo(() => (page ? renderMarkdown(page.body) : ''), [page]);
+  const breadcrumb = page ? buildBreadcrumb(page.groupTitle, page.title) : [];
 
   useEffect(() => {
     document.title = page ? `${page.title} · Sidetone Themes` : 'Page not found · Sidetone Themes';
@@ -235,13 +237,21 @@ export default function DocsPage() {
 
         <article className="docs-article">
           <nav className="breadcrumb" aria-label="Breadcrumb">
-            <Link to="/docs">Docs</Link>
-            <span aria-hidden="true"> / </span>
-            <span>{page.groupTitle}</span>
-            <span aria-hidden="true"> / </span>
-            <span className="breadcrumb-current" aria-current="page">
-              {page.title}
-            </span>
+            {breadcrumb.map((part, index) => (
+              <span key={`${part.label}-${index}`} className="breadcrumb-part">
+                {index > 0 && <span aria-hidden="true"> / </span>}
+                {index === 0 ? (
+                  <Link to="/docs">{part.label}</Link>
+                ) : (
+                  <span
+                    className={part.current ? 'breadcrumb-current' : undefined}
+                    aria-current={part.current ? 'page' : undefined}
+                  >
+                    {part.label}
+                  </span>
+                )}
+              </span>
+            ))}
           </nav>
           <h1>{page.introTitle}</h1>
           <p className="lede">{page.lede}</p>

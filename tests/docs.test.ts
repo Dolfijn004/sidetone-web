@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderMarkdown } from '../src/lib/markdown.ts';
+import { buildBreadcrumb } from '../src/lib/breadcrumb.ts';
 import { ALLOWED_COLOR_TOKENS, CORE_COLOR_TOKENS } from '../src/lib/themeFile.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -231,6 +232,33 @@ test('raw HTML and markup in Markdown are escaped, not rendered', () => {
   assert.ok(!html.includes('<script>'));
   assert.ok(!html.includes('<b>'));
   assert.ok(html.includes('&lt;script&gt;'));
+});
+
+test('every docs breadcrumb shows each name once and drops the group when it matches the page', () => {
+  for (const page of docs.pages) {
+    const parts = buildBreadcrumb(page.groupTitle, page.title);
+    const labels = parts.map((part) => part.label);
+    assert.equal(labels[0], 'Docs', `${page.slug} breadcrumb does not start with Docs`);
+    assert.equal(labels.at(-1), page.title, `${page.slug} breadcrumb does not end with the page title`);
+    assert.equal(parts.at(-1)?.current, true, `${page.slug} breadcrumb last part is not current`);
+    assert.equal(
+      labels.length,
+      page.groupTitle === page.title ? 2 : 3,
+      `${page.slug} breadcrumb has the wrong length`,
+    );
+    assert.equal(new Set(labels).size, labels.length, `${page.slug} breadcrumb repeats a name`);
+    if (page.groupTitle === page.title) {
+      assert.deepEqual(labels, ['Docs', page.title], `${page.slug} breadcrumb repeats the group name`);
+    } else {
+      assert.deepEqual(labels, ['Docs', page.groupTitle, page.title], `${page.slug} breadcrumb misses its group`);
+    }
+  }
+  assert.deepEqual(
+    docs.pages
+      .filter((page) => page.groupTitle === page.title)
+      .map((page) => buildBreadcrumb(page.groupTitle, page.title).map((part) => part.label).join(' / ')),
+    ['Docs / Getting started', 'Docs / Theme format'],
+  );
 });
 
 test('docs links point at valid targets', () => {
