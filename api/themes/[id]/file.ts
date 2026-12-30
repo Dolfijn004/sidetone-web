@@ -47,16 +47,15 @@ export async function GET(request: Request, deps: ThemeStoreDeps = {}): Promise<
     if (!meta || meta.status !== 'approved') return notFound();
     const file = await store.readFile(id);
     if (!file) return notFound();
-    const headers: Record<string, string> = {
-      'content-type': 'application/json; charset=utf-8',
-      'content-disposition': `attachment; filename="${downloadFileName(meta.themeName)}"`,
-      'cache-control': 'no-store',
-      'x-content-type-options': 'nosniff',
-    };
-    if (typeof file.size === 'number' && Number.isFinite(file.size)) {
-      headers['content-length'] = String(file.size);
-    }
-    return new Response(file.stream, { status: 200, headers });
+    return new Response(file.stream, {
+      status: 200,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'content-disposition': `attachment; filename="${downloadFileName(meta.themeName)}"`,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    });
   } catch (error) {
     console.error(
       '[themes/file] storage failed:',
