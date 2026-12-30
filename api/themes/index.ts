@@ -10,7 +10,7 @@ import { SUBMIT_TAGS, type PublicTheme, type ThemePreview, type ThemeTag } from 
 
 async function readPreview(store: ThemeStore, meta: StoredThemeMeta): Promise<ThemePreview> {
   try {
-    const file = await store.readFile(meta.id);
+    const file = await store.readFile(meta);
     if (!file) return normalizeThemePreview({ base: meta.theme?.base });
     return previewFromThemeFile(await new Response(file.stream).text());
   } catch {

@@ -29,7 +29,7 @@ export async function GET(request: Request, deps: ReviewDeps = {}): Promise<Resp
     if (!meta) {
       return jsonResponse(404, { ok: false, error: 'Submission not found.' });
     }
-    const file = await store.readFile(id);
+    const file = await store.readFile(meta);
     if (!file) {
       return jsonResponse(404, { ok: false, error: 'Theme file not found.' });
     }

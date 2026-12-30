@@ -42,7 +42,7 @@ export async function GET(request: Request, deps: ThemeFileDeps = {}): Promise<R
       const session = getSession(request, deps);
       if (!session || meta.owner?.id !== session.uid) return notFound();
     }
-    const file = await store.readFile(id);
+    const file = await store.readFile(meta);
     if (!file) return notFound();
     return themeFileResponse(file, meta.themeName);
   } catch (error) {

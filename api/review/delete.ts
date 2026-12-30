@@ -34,7 +34,7 @@ export async function POST(request: Request, deps: ReviewDeps = {}): Promise<Res
     if (!meta) {
       return jsonResponse(404, { ok: false, error: 'Submission not found.' });
     }
-    await store.deleteSubmission(id);
+    await store.deleteSubmission(id, meta.filePath);
     return jsonResponse(200, { ok: true, id });
   } catch (error) {
     console.error(
