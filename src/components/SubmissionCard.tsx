@@ -1,9 +1,12 @@
+import { useState, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   formatFileSize,
   formatSubmissionDate,
   type AccountSubmission,
 } from '../lib/account';
+import { downloadOwnFile } from '../lib/accountDownload';
+import { loginUrl } from '../lib/auth';
 import { ClockIcon, MessageIcon } from './icons';
 
 const STATUS_LABEL: Record<AccountSubmission['status'], string> = {
@@ -12,16 +15,33 @@ const STATUS_LABEL: Record<AccountSubmission['status'], string> = {
   rejected: 'Rejected',
 };
 
+type DownloadState = 'idle' | 'checking' | 'expired' | 'error';
+
 type SubmissionCardProps = {
   item: AccountSubmission;
 };
 
 /** One own submission: name, status, file details, download and reviewer feedback. */
 export default function SubmissionCard({ item }: SubmissionCardProps) {
+  const [downloadState, setDownloadState] = useState<DownloadState>('idle');
   const size = formatFileSize(item.fileSize);
   const metaParts = [`Submitted ${formatSubmissionDate(item.uploadedAt)}`];
   if (item.fileName) metaParts.push(item.fileName);
   if (size) metaParts.push(size);
+
+  /**
+   * Check `/api/auth/me` before the download starts. A plain link would show
+   * raw 404 JSON when the session expired.
+   */
+  const onDownload = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    if (downloadState === 'checking') return;
+    setDownloadState('checking');
+    void downloadOwnFile(item.downloadUrl).then((result) => {
+      if (result === 'started') setDownloadState('idle');
+      else setDownloadState(result);
+    });
+  };
 
   return (
     <article className="submission-card">
@@ -47,8 +67,11 @@ export default function SubmissionCard({ item }: SubmissionCardProps) {
             className="btn btn-secondary btn-sm"
             href={item.downloadUrl}
             download={`${item.themeName}.sbtheme`}
+            onClick={onDownload}
+            onAuxClick={onDownload}
+            aria-busy={downloadState === 'checking' ? true : undefined}
           >
-            Download
+            {downloadState === 'checking' ? 'Checking…' : 'Download'}
             <span className="sr-only"> {item.themeName}</span>
           </a>
           {item.status === 'approved' && item.galleryUrl && (
@@ -58,6 +81,17 @@ export default function SubmissionCard({ item }: SubmissionCardProps) {
           )}
         </div>
       </div>
+
+      {downloadState === 'expired' && (
+        <p className="field-error" role="alert">
+          Session expired. <a href={loginUrl('/account/submissions')}>Sign in again</a>
+        </p>
+      )}
+      {downloadState === 'error' && (
+        <p className="field-error" role="alert">
+          Could not check your session. Try again.
+        </p>
+      )}
 
       {item.status === 'pending' && (
         <p className="submission-status">

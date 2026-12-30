@@ -1,5 +1,6 @@
 import { jsonResponse } from '../../../src/lib/apiResponse.js';
 import { getSession, type SessionDeps } from '../../../src/lib/session.js';
+import { themeFileResponse } from '../../../src/lib/themeDownload.js';
 import {
   isSubmissionId,
   resolveThemeStore,
@@ -15,19 +16,6 @@ function idFromRequest(request: Request): string {
     return decodeURIComponent(parts.at(-2) ?? '');
   }
   return '';
-}
-
-export function downloadFileName(themeName: string): string {
-  const cleaned = themeName
-    .replace(/[\u0000-\u001f\u007f"\\]/g, '')
-    .replace(/\//g, '-')
-    .trim()
-    .replace(/\.sbtheme$/i, '');
-  const ascii = cleaned
-    .normalize('NFKD')
-    .replace(/[^\x20-\x7e]/g, '')
-    .trim();
-  return `${ascii || 'theme'}.sbtheme`;
 }
 
 function notFound(): Response {
@@ -56,15 +44,7 @@ export async function GET(request: Request, deps: ThemeFileDeps = {}): Promise<R
     }
     const file = await store.readFile(id);
     if (!file) return notFound();
-    return new Response(file.stream, {
-      status: 200,
-      headers: {
-        'content-type': 'application/json; charset=utf-8',
-        'content-disposition': `attachment; filename="${downloadFileName(meta.themeName)}"`,
-        'cache-control': 'no-store',
-        'x-content-type-options': 'nosniff',
-      },
-    });
+    return themeFileResponse(file, meta.themeName);
   } catch (error) {
     console.error(
       '[themes/file] storage failed:',
