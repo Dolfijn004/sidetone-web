@@ -124,31 +124,34 @@ How the endpoint works:
   `"status": "pending"`. Every blob uses `access: 'private'` and
   `addRandomSuffix: false`. New uploads always start as `pending`.
 - A valid session cookie is required. Without one the endpoint returns `401` and stores nothing. Without `SESSION_SECRET` it returns `503` and stores nothing.
-- The stored `meta.json` gets `"owner": { "provider": "github", "id": "<github numeric id>", "login": "<github login>" }` and `"kind": "theme"`. The owner comes from the signed session cookie, never from a form field. `maker` is the GitHub login from that cookie.
-- Per-account quota, checked against the stored submissions of that GitHub id: at most 5 pending submissions and at most 20 submissions per rolling 24 hours (`429`).
+- The `Origin` header must match `AUTH_BASE_URL`. A missing or wrong `Origin` gets `403` and stores nothing. Off localhost, a missing or invalid `AUTH_BASE_URL` gets `503`.
+- The stored `meta.json` gets `"owner": { "provider": "github", "id": "<github numeric id>", "login": "<github login>" }` and `"kind": "theme"`. The owner comes from the signed session cookie, never from a form field. Any `maker` or `owner` field in the form is ignored. `maker` is the GitHub login from the session cookie; an existing `maker` stays as a snapshot if the GitHub login changes later.
+- Per-account quota, checked against the stored submissions of that GitHub id: at most 5 pending submissions and at most 20 submissions per rolling 24 hours (`429`). The quota is best effort: `listMetas()` and the write are not one atomic step, so two parallel submits from one account can both pass. The quota check runs early, before the request body is read and the file is parsed. If the blob list fails, the endpoint returns a generic `502` and nothing is parsed or stored.
 - If the store fails, the endpoint returns `502` with a generic message. If `BLOB_READ_WRITE_TOKEN` is missing, a valid submission gets `503` and nothing is stored.
 
 ## GitHub sign-in and accounts
 
 The site uses GitHub OAuth with its own small code in `api/auth/`. No other provider and no auth library are used.
 
-- `GET /api/auth/login?returnTo=/submit` sets a short-lived cookie `st_oauth_state` (HttpOnly, Secure, SameSite=Lax, Path=/api/auth, 10 minutes) and redirects to GitHub. `returnTo` must be a path on this site; any other value becomes `/`.
-- `GET /api/auth/callback` checks the state, swaps the code for a GitHub token, reads `id`, `login` and `avatar_url` from `GET https://api.github.com/user`, and discards the token. It sets the session cookie and redirects to `returnTo`. Bad or missing state and a missing code get `400`; a GitHub failure gets `502`; missing settings get `503`.
-- `st_session` holds base64url(JSON) + `.` + base64url(HMAC-SHA256) signed with `SESSION_SECRET`. Flags: `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000` (30 days). The payload has `v`, `uid` (GitHub numeric id as a string), `login`, `avatar`, `iat` and `exp`. The numeric id is the identity key; a login rename does not lose ownership.
-- `POST /api/auth/logout` clears the session cookie. A request with a foreign `Origin` gets `403`.
-- `GET /api/auth/me` returns `{ "user": { "id", "login", "avatar" } }` or `{ "user": null }`.
-- `GET /api/account/submissions` needs a valid session (`401` otherwise) and lists only the signed-in user's own submissions, newest first: `id`, `kind`, `themeName`, `status`, `uploadedAt`, `tags`, `fileName`, `fileSize`, `feedback` and `feedbackAt` when stored, `downloadUrl`, and `galleryUrl` only when approved. It never returns file bodies or another owner's records.
+- `AUTH_BASE_URL` is required per environment (Production, Preview, Development). It is used for the OAuth `redirect_uri`, for the absolute redirect after sign-in, for the `returnTo` check, and for the same-origin checks on logout and submit. The request Host is never trusted. If `AUTH_BASE_URL` is missing or invalid, the auth routes (`/api/auth/login`, `/api/auth/callback`, `/api/auth/logout`, `/api/auth/me`) and submit return `503`. Only a localhost request (when `AUTH_BASE_URL` is not set) may fall back to its own origin for local development.
+- `GET /api/auth/login?returnTo=/submit` sets a short-lived signed cookie `st_oauth_state` (HttpOnly, SameSite=Lax, Path=/api/auth, 10 minutes; plus `Secure` only when `AUTH_BASE_URL` is `https://`) and redirects to GitHub. The cookie holds the random state, the safe `returnTo` path and the PKCE `code_verifier`, signed with `SESSION_SECRET`. The browser is sent to GitHub with `state`, `code_challenge` and `code_challenge_method=S256` (PKCE is always on). `returnTo` is checked with `new URL(returnTo, AUTH_BASE_URL)`: it must stay on the same origin and start with `/`. Backslashes, control characters and percent-encoded tricks (`/\evil.com`, `/%5cevil.com`, tabs, newlines) fall back to `/`.
+- `GET /api/auth/callback` checks the signed state cookie, swaps the code for a GitHub token with `code_verifier`, reads `id`, `login` and `avatar_url` from `GET https://api.github.com/user`, and discards the token. It sets the session cookie and redirects to `AUTH_BASE_URL` + `returnTo`. Bad or missing state and a missing code get `400`; a GitHub failure gets `502`; missing settings or `AUTH_BASE_URL` get `503`. The state cookie is cleared on every path, also on errors.
+- `st_session` holds base64url(JSON) + `.` + base64url(HMAC-SHA256) signed with `SESSION_SECRET`. Flags: `HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` (30 days). `Secure` is added only when `AUTH_BASE_URL` starts with `https://`. The payload has `v`, `uid` (GitHub numeric id as a string), `login`, `avatar`, `iat` and `exp`. The numeric id is the identity key; a login rename does not lose ownership.
+- `POST /api/auth/logout` clears the session cookie. It needs a valid `AUTH_BASE_URL` (`503` otherwise) and an `Origin` that matches it; a missing or foreign `Origin` gets `403`.
+- `GET /api/auth/me` returns `{ "user": { "id", "login", "avatar" } }` or `{ "user": null }`. It needs a usable `AUTH_BASE_URL` too and returns `503` when it is missing or invalid off localhost.
+- `GET /api/account/submissions` needs a valid session (`401` otherwise) and lists only the signed-in user's own submissions, newest first: `id`, `kind`, `themeName`, `status`, `uploadedAt`, `tags`, `fileName`, `fileSize`, `feedback` and `feedbackAt` when stored, `downloadUrl`, and `galleryUrl` only when approved. It never returns file bodies or another owner's records. The download button on the Submissions page checks `/api/auth/me` before it starts a download. When the session is gone the page shows "Session expired. Sign in again" instead of the raw `404` JSON.
 - `GET /api/themes/<id>/file` returns approved files to anyone. A pending or rejected file is returned only when the session id matches `owner.id`. Everyone else (anonymous, another signed-in user, or an old submission without an owner) gets `404`, the same as an unknown id.
+- `parseMeta` fills a missing or unknown `kind` with `"theme"`. `owner` is validated strictly: only `{ "provider": "github", "id": "<digits>", "login": "<text>" }` with no extra keys; a broken owner counts as no owner.
 - Old submissions without `owner` stay valid: they still list for the reviewer, an approved one is public, and nobody sees it on a Submissions page.
 
 ## Theme review (internal, key only)
 
 There is no button, page or control on the site that changes a status. A
-reviewer uses the two endpoints below with the `x-review-key` header. The
+reviewer uses the review endpoints below with the `x-review-key` header. The
 header must match `REVIEW_KEY`; the compare is constant-time. A wrong or
-missing key gets `401`. If `REVIEW_KEY` is not set, both endpoints get `503`.
-The key is read at runtime from `process.env.REVIEW_KEY` and is never sent to
-the browser.
+missing key gets `401`. If `REVIEW_KEY` is not set, every review endpoint gets
+`503`. The key is read at runtime from `process.env.REVIEW_KEY` and is never
+sent to the browser.
 
 - `GET /api/review/list` returns every submission with its metadata and
   `status` (`pending`, `approved` or `rejected`), newest first. It returns
@@ -158,6 +161,14 @@ the browser.
   It checks both fields, updates that submission's `meta.json` in the store
   and returns the updated record. A bad id or another status gets `400`; a
   missing submission gets `404`.
+- `GET /api/review/file?id=<submission id>` downloads the stored `.sbtheme`
+  file of any submission, whatever its status, with the same `x-review-key`
+  header. A browser link cannot send that header, so the reviewer uses this
+  route (for example with `curl -o theme.sbtheme`) to inspect a pending file.
+  It checks the key, requires `GET` and a valid `id`, and returns `404` when
+  the submission or its file is missing. The public
+  `GET /api/themes/<id>/file` route keeps its own rules and does not read the
+  review key.
 
 Example approve call:
 
@@ -177,10 +188,15 @@ stored feedback stays as it is. An empty string removes it. Changing the status
 `GET /api/themes` reply never includes `owner` or `feedback`.
 
 - `POST /api/review/delete` takes JSON `{ "id": "<submission id>" }` with the
-  same `x-review-key` header. It removes `meta.json` and the `.sbtheme` file
-  and returns `{ "ok": true, "id": "<submission id>" }`. A bad id gets `400`;
-  a missing submission gets `404`. Use it to remove test submissions or a theme
-  that must be taken down.
+  same `x-review-key` header. It requires `POST`, a valid id and the review key,
+  removes `meta.json` first and then the `.sbtheme` file, and returns
+  `{ "ok": true, "id": "<submission id>" }`. A bad id gets `400`; a missing
+  submission gets `404`. A missing file is not an error. Because meta is removed
+  first, the submission leaves every list at once; a failed file cleanup leaves
+  at most a private orphan file. A status update that runs at the same time as a
+  delete can fail or recreate `meta.json` without a file; check
+  `GET /api/review/list` and delete again if the entry is still there. Use it to
+  remove test submissions or a theme that must be taken down.
 
 Example reject with feedback:
 
@@ -191,8 +207,15 @@ curl -X POST https://<site>/api/review/status \
   -d '{"id":"<submission id>","status":"rejected","feedback":"The muted text colour is too faint. Darken --muted and send the theme again."}'
 ```
 
-Example delete call (removes `meta.json` and the `.sbtheme` file, for example a test
-submission that should not go live):
+Example reviewer download of a pending file:
+
+```bash
+curl -o pending-theme.sbtheme "https://<site>/api/review/file?id=<submission id>" \
+  -H "x-review-key: $REVIEW_KEY"
+```
+
+Example delete call (removes `meta.json` and then the `.sbtheme` file, for example a
+test submission that should not go live):
 
 ```bash
 curl -X POST https://<site>/api/review/delete \
@@ -221,19 +244,26 @@ link returns `404` to everyone except the signed-in owner.
 - `GITHUB_CLIENT_SECRET`: Client secret of that GitHub OAuth App. Mark it as a
   secret. Never commit it.
 - `SESSION_SECRET`: random secret of at least 32 bytes (for example
-  `openssl rand -base64 48`). Signs the `st_session` cookie. Mark it as a
-  secret. A different value per environment is fine; changing it signs
-  everyone out in that environment.
-- `AUTH_BASE_URL` (optional): the public origin of the site, for example
-  `https://sidetone-web.vercel.app`. Used to build the OAuth callback URL.
-  When it is not set, the request origin is used, which matches the production
-  alias and the branch alias of a preview.
+  `openssl rand -base64 48`). Signs the `st_session` cookie and the OAuth
+  state cookie. Mark it as a secret. A different value per environment is
+  fine; changing it signs everyone out in that environment.
+- `AUTH_BASE_URL` (required per environment): the public origin of the site,
+  with no path. Production: `https://sidetone-web.vercel.app`; Preview: the
+  stable branch alias, for example `https://sidetone-web-git-site-first-version-<team>.vercel.app`;
+  Development: `http://localhost:3000` (or the local port that serves `/api/*`).
+  It is used for the OAuth callback URL, the redirect after sign-in, the
+  `returnTo` check and the `Origin` checks on logout and submit. The request
+  Host is never trusted. Missing or invalid gives `503`, except that a localhost
+  request may fall back to its own origin when the variable is not set. Cookies
+  get the `Secure` flag only when this URL starts with `https://`.
 
 Use two GitHub OAuth Apps: one for production with callback
 `https://sidetone-web.vercel.app/api/auth/callback`, and one for preview with
 the stable branch alias as callback (`https://<branch-alias>/api/auth/callback`).
-The Preview environment variables in Vercel hold the Preview app's Client ID
-and secret; the Production variables hold the Production app's values.
+The Preview environment variables in Vercel hold the Preview app's Client ID,
+client secret, `SESSION_SECRET` and `AUTH_BASE_URL` set to the branch alias;
+the Production variables hold the Production app's values and
+`AUTH_BASE_URL=https://sidetone-web.vercel.app`.
 
 Local dev without a token does not upload. `npm run dev` (plain Vite) does
 not serve `/api/*`, and the functions return `503` when they run without
@@ -248,7 +278,7 @@ plain-text name and description, and the shapes of `accentFrom`, `id` and
 `snippets` (including unique plain-text snippet names, up to 20 snippets).
 Font tokens and unknown fields are refused, and the file must stay under
 64 KB. Only files ending in `.sbtheme` are accepted. The CSS text inside
-`css` or `snippets` and the element ids of snippets are checked by Sidetone
+`css` and `snippets` and the element ids of snippets are checked by Sidetone
 itself when the theme is imported.
 
 ## Tests
@@ -291,15 +321,19 @@ itself when the theme is imported.
   method, type, size, field, file, token and storage-error responses.
 - `tests/session.test.ts`: session token round trip, tampered payload, wrong
   secret, bad shape, expiry, cookie flags and parsing.
-- `tests/auth-server.test.ts`: login redirect, state cookie, returnTo safety,
-  callback state checks, GitHub exchange, session cookie, missing settings,
-  `me` and `logout` origin checks.
-- `tests/account-download.test.ts`: submit gate (`401`, `503`), owner and maker
-  from the cookie, quota (`429`), the download rule table, and the account list
-  (own records only, limited fields, no file bodies).
-- `tests/review-feedback.test.ts`: feedback trimming, line breaks, limits,
-  keep/clear rules, kept on pending, public list leakage, review delete and
-  the blob store delete call.
+- `tests/auth-server.test.ts`: login redirect, state cookie, PKCE, strict
+  returnTo checks, callback state checks, GitHub exchange, session cookie,
+  missing settings, `AUTH_BASE_URL` rules, `me` and `logout` origin checks.
+- `tests/account-download.test.ts`: submit gate (`401`, `503`), origin checks,
+  owner and maker from the cookie, quota (`429`) early and best effort, failing
+  blob list (`502`), the download rule table, and the account list (own records
+  only, limited fields, no file bodies).
+- `tests/review-feedback.test.ts`: feedback trimming, whitespace clearing,
+  line breaks, limits, keep/clear rules, kept on pending, public list leakage,
+  review delete (meta first, missing file ok) and strict meta parsing.
+- `tests/review-file.test.ts`: the reviewer file route needs the key, `GET`
+  and a valid id, downloads any status (including old unowned records), and
+  the public file route keeps its rules without reading the review key.
 - `tests/submit-gate.test.ts`: the signed-out gate, locked Made by field,
-  account strip, top bar sign-in and account chip, and the account page and
-  client parsers.
+  account strip, top bar sign-in and account chip, the account page and
+  client parsers, and the download session check before a download starts.
