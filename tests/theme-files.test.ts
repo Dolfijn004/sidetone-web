@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseThemeFile, ALLOWED_COLOR_TOKENS, CORE_COLOR_TOKENS } from '../src/lib/themeFile.ts';
-import { getGalleryFilters, THEMES, type ThemeEntry } from '../src/data/themes.ts';
+import { getGalleryFilters, type GalleryTheme } from '../src/data/themes.ts';
 import { COLOR_TOKENS, THEMES as UPSTREAM_THEMES } from '../content/sidetone/themes.ts';
 
 const root = join(import.meta.dirname, '..');
+const THEMES_SOURCE = readFileSync(join(root, 'src/data/themes.ts'), 'utf8');
 
 const BUILTIN_IDS = [
   'dark',
@@ -50,30 +51,31 @@ const sampleTokens = {
   '--accent-text': '#9dbcff',
 };
 
-const sampleTheme: ThemeEntry = {
-  id: 'harbor',
+const sampleTheme: GalleryTheme = {
+  id: 'a'.repeat(32),
   name: 'Harbor',
   maker: 'Sam',
   description: 'Calm blue for evening work.',
   tags: ['Dark', 'Calm'],
-  file: '/themes/harbor.sbtheme',
-  source: 'community',
+  file: `/api/themes/${'a'.repeat(32)}/file`,
+  uploadedAt: '2026-12-29T12:00:00.000Z',
   tokens: sampleTokens,
 };
 
-test('the public theme list has no built-in themes and no built-in files are served', () => {
+test('no built-in themes or built-in files are served from the public folder', () => {
   assert.equal(UPSTREAM_THEMES.length, 12);
-  assert.equal(THEMES.length, 0);
-  for (const theme of THEMES) {
-    assert.equal(theme.source, 'community');
-    assert.ok(!BUILTIN_IDS.includes(theme.id), `public theme list contains built-in id ${theme.id}`);
-    assert.ok(!BUILTIN_NAMES.includes(theme.name), `public theme list contains built-in name ${theme.name}`);
+  for (const id of BUILTIN_IDS) {
+    assert.equal(
+      (THEMES_SOURCE.match(new RegExp(`['\\"]${id}['\\"]`)) ?? []).length,
+      0,
+      `public theme data contains built-in id ${id}`,
+    );
   }
   const themesDir = join(root, 'public/themes');
   const files = existsSync(themesDir)
     ? readdirSync(themesDir).filter((name) => name.endsWith('.sbtheme'))
     : [];
-  assert.deepEqual(files, [], 'built-in .sbtheme files must not be served from public/themes');
+  assert.deepEqual(files, [], 'theme files must not be served from public/themes');
   for (const name of BUILTIN_NAMES) {
     assert.ok(
       !existsSync(join(themesDir, `${name.toLowerCase()}.sbtheme`)),

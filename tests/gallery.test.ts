@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import GalleryPage from '../src/pages/GalleryPage.tsx';
-import { THEMES, type ThemeEntry } from '../src/data/themes.ts';
+import type { GalleryTheme } from '../src/data/themes.ts';
 
 const BUILTIN_NAMES = [
   'Dark',
@@ -21,29 +21,17 @@ const BUILTIN_NAMES = [
   'Sky',
 ];
 
-const sampleTheme: ThemeEntry = {
-  id: 'harbor',
+const sampleTheme: GalleryTheme = {
+  id: 'a'.repeat(32),
   name: 'Harbor',
   maker: 'Sam',
   description: 'Calm blue for evening work.',
   tags: ['Dark', 'Calm'],
-  file: '/themes/harbor.sbtheme',
-  source: 'community',
-  tokens: {
-    '--bg': '#0b1020',
-    '--sidebar': '#0e1528',
-    '--surface': '#131c33',
-    '--surface-2': '#1a2542',
-    '--line': '#2a3a5c',
-    '--text': '#e8eefc',
-    '--muted': '#9aa9c8',
-    '--accent': '#3d6fe0',
-    '--accent-soft': '#162447',
-    '--accent-text': '#9dbcff',
-  },
+  file: `/api/themes/${'a'.repeat(32)}/file`,
+  uploadedAt: '2026-12-29T12:00:00.000Z',
 };
 
-function renderGallery(themes?: readonly ThemeEntry[]): string {
+function renderGallery(themes?: readonly GalleryTheme[]): string {
   return renderToStaticMarkup(
     createElement(
       MemoryRouter,
@@ -53,9 +41,8 @@ function renderGallery(themes?: readonly ThemeEntry[]): string {
   );
 }
 
-test('the themes page shows the empty state and a zero count when no community themes exist', () => {
-  assert.equal(THEMES.length, 0);
-  const html = renderGallery();
+test('the themes page shows the empty state and a zero count with no community themes', () => {
+  const html = renderGallery([]);
   assert.match(html, /0 themes shown/);
   assert.match(html, /No community themes yet/);
   assert.match(html, /href="\/submit"/);
@@ -73,6 +60,8 @@ test('the themes page shows only the tag filters used by listed community themes
   const html = renderGallery([sampleTheme]);
   assert.match(html, /1 theme shown/);
   assert.match(html, /Harbor/);
+  assert.match(html, /by Sam/);
+  assert.match(html, /href="\/api\/themes\/a{32}\/file"/);
   assert.match(html, /download="Harbor.sbtheme"/);
   assert.doesNotMatch(html, /No community themes yet/);
   assert.match(html, />All<\/button>/);
@@ -81,4 +70,11 @@ test('the themes page shows only the tag filters used by listed community themes
   for (const hidden of ['Light', 'Colourful', 'Minimal', 'High contrast', 'Retro']) {
     assert.ok(!html.includes(`>${hidden}</button>`), `unused tag filter ${hidden} is shown`);
   }
+});
+
+test('the themes page shows a loading state before the store list arrives', () => {
+  const html = renderGallery();
+  assert.match(html, /Loading themes/);
+  assert.doesNotMatch(html, /No community themes yet/);
+  assert.doesNotMatch(html, /theme-card/);
 });

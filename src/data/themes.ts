@@ -13,18 +13,30 @@ export type PreviewTokens = {
   '--accent-text': string;
 };
 
-export type ThemeEntry = {
-  /** Unique id; also the file name in public/themes. */
+/** A theme shown on the gallery page, loaded from the store at runtime. */
+export type GalleryTheme = {
+  /** Submission id. */
   id: string;
   name: string;
   maker: string;
   description: string;
   tags: ThemeTag[];
-  /** Real .sbtheme file, relative to the site root. */
+  /** Download path on this site, from the public themes API. */
   file: string;
-  /** Where the theme came from. Approved community themes only. */
-  source: 'community';
-  tokens: PreviewTokens;
+  uploadedAt: string;
+  /** Optional preview colours. Stored submissions do not include these yet. */
+  tokens?: PreviewTokens;
+};
+
+/** Approved theme record returned by `GET /api/themes`. */
+export type PublicTheme = {
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  tags: ThemeTag[];
+  uploadedAt: string;
+  downloadUrl: string;
 };
 
 /** Tags a maker can pick on the submit form. */
@@ -46,17 +58,8 @@ export type GalleryFilter = (typeof GALLERY_FILTERS)[number];
 export const MAX_SUBMIT_TAGS = 3;
 
 /** Keep `All`, and hide every tag filter that no listed theme carries. */
-export function getGalleryFilters(themes: readonly ThemeEntry[]): GalleryFilter[] {
+export function getGalleryFilters(themes: readonly Pick<GalleryTheme, 'tags'>[]): GalleryFilter[] {
   return GALLERY_FILTERS.filter(
     (name) => name === 'All' || themes.some((theme) => theme.tags.includes(name)),
   );
 }
-
-/**
- * The public gallery list holds approved community themes only. Built-in
- * Sidetone themes already ship inside the app, so they are never listed or
- * served as downloads here. Add an approved community theme by appending an
- * entry here (with its preview tokens) and placing its `.sbtheme` file in
- * `public/themes/<id>.sbtheme`.
- */
-export const THEMES: readonly ThemeEntry[] = [];

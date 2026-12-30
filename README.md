@@ -10,16 +10,17 @@ npm install
 npm run dev       # local dev server at http://localhost:5173
 npm run build     # type check and static build into dist/
 npm run preview   # serve the built site locally
-npm test          # automated tests for theme files, docs, form checks and the upload endpoint
+npm test          # automated tests for theme files, docs, form checks and the API
 ```
 
 The site is a static React and Vite build. It deploys on Vercel as-is:
 `vercel.json` sends page routes to `index.html`, and real files in `dist/` are
-served directly.
+served directly. The `/api/*` routes are Vercel functions. Plain `npm run dev`
+does not serve them.
 
 ## Pages
 
-- `/` gallery: browse and download themes, search and filter by tag.
+- `/` gallery: loads the approved themes at runtime from `GET /api/themes`, then browses, searches, filters and downloads them.
 - `/submit` submit form: checks a `.sbtheme` file in the browser, then posts it to `/api/submit`, which stores it privately in Vercel Blob.
 - `/docs` and `/docs/<slug>`: the guide pages written for this site in `content/docs/`.
 - `*`: a 404 page with a link back to the gallery.
@@ -30,22 +31,26 @@ The top bar and site icons use the official Sidetone logo from
 
 ## How theme data works
 
-All gallery themes live in one typed file, `src/data/themes.ts`.
+The gallery list is not in the source code and is not part of the build. The
+themes page fetches it in the browser from `GET /api/themes` on every visit.
+Only submissions with status `approved` in the Vercel Blob store are returned.
 
-- Each entry has `id`, `name`, `maker`, `description`, `tags`, `file`,
-  `source` and preview `tokens`.
-- The `file` path points at a real `.sbtheme` file in `public/themes/`.
-  The Download button serves that file.
-- To add an approved community theme, put its file in
-  `public/themes/<id>.sbtheme` and append an entry to `THEMES` in
-  `src/data/themes.ts` with its `tokens` colours for the preview. No other
-  file needs to change.
+Each public item has `id`, `name`, `author`, `description`, `tags`,
+`uploadedAt` and `downloadUrl` (`/api/themes/<id>/file`). There are no preview
+colours in the store yet, so cards show the text and the download button.
 
-**Note:** the public gallery lists community themes only. It starts empty
-because the twelve built-in Sidetone themes already ship inside the app. Their
-files are not served from this site; the built-in values stay in
-`content/sidetone/themes.ts` as a reference for docs and tests. There are no
-approved community themes yet.
+- `GET /api/themes/<id>/file` streams the stored `.sbtheme` file as an
+  attachment only when that submission is `approved`. The file name in
+  `Content-Disposition` comes from the theme name.
+- An unknown id, a malformed id, a `pending` submission and a `rejected`
+  submission all return 404. Another submission's file is never exposed.
+- A status change shows on the next page load. No rebuild and no commit are
+  needed.
+
+**Note:** the public gallery lists community themes only. The twelve built-in
+Sidetone themes already ship inside the app. Their files are not served from
+this site; the built-in values stay in `content/sidetone/themes.ts` as a
+reference for docs and tests.
 
 The Sidetone source copy and docs data come from these commands:
 
@@ -98,7 +103,7 @@ How the endpoint works:
   (`413`). The file itself must stay under 64 KB (`413`).
 - The file must end in `.sbtheme` (`415`). It is checked with the same rules
   as the browser: valid JSON, `format: "sidetone-theme"`, version 1 or 2,
-  the 16 required core tokens, only the 71 known colour tokens, valid
+  the 16 required core colour tokens, only the 71 known colour tokens, valid
   colour values, plain-text name and description, and the shapes of
   `accentFrom`, `id` and `snippets` (`400`).
 - The form fields get the same checks as the browser: theme name and maker
@@ -110,26 +115,59 @@ How the endpoint works:
   `submissions/<random-id>/meta.json`. The id is 32 random hex characters,
   never the theme name. `meta.json` holds the fields, the upload time and
   `"status": "pending"`. Every blob uses `access: 'private'` and
-  `addRandomSuffix: false`. There is no upload list or read endpoint.
-- Approved themes still go into the gallery by hand through
-  `src/data/themes.ts`.
+  `addRandomSuffix: false`. New uploads always start as `pending`.
 - If the store fails, the endpoint returns `502` with a generic message. If
   `BLOB_READ_WRITE_TOKEN` is missing, a valid submission gets `503` and
   nothing is stored.
 
-Environment variables:
+## Theme review (internal, key only)
 
-- `BLOB_READ_WRITE_TOKEN`: the Vercel Blob read/write token. The endpoint
-  reads it from `process.env.BLOB_READ_WRITE_TOKEN`. Set it in Vercel for
-  development, preview and production. Never commit a token.
+There is no button, page or control on the site that changes a status. A
+reviewer uses the two endpoints below with the `x-review-key` header. The
+header must match `REVIEW_KEY`; the compare is constant-time. A wrong or
+missing key gets `401`. If `REVIEW_KEY` is not set, both endpoints get `503`.
+The key is read at runtime from `process.env.REVIEW_KEY` and is never sent to
+the browser.
+
+- `GET /api/review/list` returns every submission with its metadata and
+  `status` (`pending`, `approved` or `rejected`), newest first. It returns
+  metadata only, never the file body.
+- `POST /api/review/status` takes JSON
+  `{ "id": "<submission id>", "status": "pending" | "approved" | "rejected" }`.
+  It checks both fields, updates that submission's `meta.json` in the store
+  and returns the updated record. A bad id or another status gets `400`; a
+  missing submission gets `404`.
+
+Example approve call:
+
+```bash
+curl -X POST https://<site>/api/review/status \
+  -H "x-review-key: $REVIEW_KEY" \
+  -H "content-type: application/json" \
+  -d '{"id":"<submission id>","status":"approved"}'
+```
+
+When a submission is approved, it shows on the next load of the themes page
+and its file downloads from `/api/themes/<id>/file`. When it is set back to
+`pending` or `rejected`, it disappears from the list and the download link
+returns `404`.
+
+## Environment variables
+
+- `BLOB_READ_WRITE_TOKEN`: the Vercel Blob read/write token. The API reads it
+  from `process.env.BLOB_READ_WRITE_TOKEN`. Set it in Vercel for development,
+  preview and production. Never commit a token.
 - `BLOB_STORE_ID`: set by the Vercel Blob store connection. The SDK uses it
   with Vercel's own runtime credentials when available.
 - `BLOB_WEBHOOK_PUBLIC_KEY`: used by Vercel for Blob webhook checks.
+- `REVIEW_KEY`: the internal review key. Set it in Vercel for preview and
+  production. Never commit it or send it to the browser.
 
 Local dev without a token does not upload. `npm run dev` (plain Vite) does
-not serve `/api/submit`, and the function returns `503` when it runs without
-`BLOB_READ_WRITE_TOKEN`. In both cases the form shows a readable error and
-never shows the thanks state.
+not serve `/api/*`, and the functions return `503` when they run without
+`BLOB_READ_WRITE_TOKEN`. The submit form then shows a readable error and never
+shows the thanks state. The gallery shows a "Themes could not be loaded"
+message when `/api/themes` is not available.
 
 The browser checks the structure and colour rules the Sidetone importer
 enforces: JSON, `format: "sidetone-theme"`, version 1 or 2, the 16 required
@@ -145,13 +183,22 @@ itself when the theme is imported.
 
 `npm test` runs Node's built-in test runner with `tsx` (no extra dependency):
 
-- `tests/theme-files.test.ts`: the public theme list has no built-in themes
-  and no built-in `.sbtheme` files are served; tag filters hide tags that no
+- `tests/theme-files.test.ts`: no built-in themes or built-in `.sbtheme`
+  files are served from the public folder; tag filters hide tags that no
   listed theme uses; the 12 reference themes in `content/sidetone/themes.ts`
   still hold all 71 colour tokens; validator rules match the importer.
-- `tests/gallery.test.ts`: the themes page renders the empty state, the submit
-  link and a zero count with no community themes, and shows only tag filters
-  used by listed themes.
+- `tests/gallery.test.ts`: the themes page renders the loading state, the
+  empty state with the submit link and a zero count, and shows only tag
+  filters used by the listed themes.
+- `tests/public-themes.test.ts`: `GET /api/themes` lists only approved themes
+  with public fields only; a pending, rejected, unknown or malformed id gets
+  404; an approved file downloads as an attachment; public API replies are
+  parsed safely; the Blob store reads private blobs and overwrites
+  `meta.json` in place.
+- `tests/review-server.test.ts`: the review key check (401, 503),
+  `GET /api/review/list` order and metadata, status validation (400, 404),
+  and that an approval persists, publishes the theme and its file, and that
+  setting it back to pending or rejected hides both again.
 - `tests/docs.test.ts`: docs generation makes 7 pages in 3 groups and leaves
   the Markdown pages unchanged; every token name in the docs exists in the
   real theme data and all 71 colour tokens are covered; the 13 CSS selectors,
