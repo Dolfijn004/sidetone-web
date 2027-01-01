@@ -36,6 +36,14 @@ export function replaceAccountSubmission(
   return items.map((item) => (item.id === updated.id ? updated : item));
 }
 
+/** Remove one withdrawn item from the list. */
+export function removeAccountSubmission(
+  items: readonly AccountSubmission[],
+  id: string,
+): AccountSubmission[] {
+  return items.filter((item) => item.id !== id);
+}
+
 export class AccountApiError extends Error {
   status: number;
 
@@ -101,6 +109,21 @@ export function parseAccountSubmissions(data: unknown): AccountSubmission[] {
   return items;
 }
 
+const UNREACHABLE_MESSAGE =
+  'The server could not be reached. Check your connection and try again.';
+
+async function readAccountJson(response: Response): Promise<unknown> {
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.toLowerCase().includes('application/json')) return null;
+  return response.json().catch(() => null);
+}
+
+function accountErrorMessage(data: unknown, fallback: string): string {
+  return isRecord(data) && typeof data.error === 'string' && data.error.trim()
+    ? data.error.trim().slice(0, 300)
+    : fallback;
+}
+
 /** Load the signed-in user's own submissions. Throws `AccountApiError` with a readable message. */
 export async function fetchAccountSubmissions(
   fetcher: typeof fetch = fetch,
@@ -112,24 +135,39 @@ export async function fetchAccountSubmissions(
       cache: 'no-store',
     });
   } catch {
-    throw new AccountApiError(0, 'The server could not be reached. Check your connection and try again.');
+    throw new AccountApiError(0, UNREACHABLE_MESSAGE);
   }
-  const contentType = response.headers.get('content-type') ?? '';
-  let data: unknown = null;
-  if (contentType.toLowerCase().includes('application/json')) {
-    data = await response.json().catch(() => null);
-  }
+  const data = await readAccountJson(response);
   if (!response.ok) {
-    const serverMessage =
-      isRecord(data) && typeof data.error === 'string' && data.error.trim()
-        ? data.error.trim().slice(0, 300)
-        : null;
-    throw new AccountApiError(response.status, serverMessage ?? 'Your submissions could not be loaded.');
+    throw new AccountApiError(response.status, accountErrorMessage(data, 'Your submissions could not be loaded.'));
   }
   if (!Array.isArray(data)) {
     throw new AccountApiError(502, 'The submissions reply was not a list.');
   }
   return parseAccountSubmissions(data);
+}
+
+/**
+ * Withdraw (delete) one own pending submission. Throws `AccountApiError` with
+ * a readable message when the server refuses or cannot be reached.
+ */
+export async function withdrawSubmission(id: string, fetcher: typeof fetch = fetch): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetcher(`/api/account/submissions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { accept: 'application/json' },
+    });
+  } catch {
+    throw new AccountApiError(0, UNREACHABLE_MESSAGE);
+  }
+  const data = await readAccountJson(response);
+  if (!response.ok) {
+    throw new AccountApiError(response.status, accountErrorMessage(data, 'The submission could not be withdrawn.'));
+  }
+  if (!isRecord(data) || data.ok !== true) {
+    throw new AccountApiError(502, 'The submissions reply was not valid.');
+  }
 }
 
 /** Redirect a signed-out visitor only on first load, never right after an in-tab sign-out. */
