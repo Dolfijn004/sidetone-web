@@ -16,6 +16,30 @@ export type AccountUpdateDeps = ThemeStoreDeps & SessionDeps & {
   baseUrl?: string | null;
 };
 
+type AccountSession = NonNullable<ReturnType<typeof getSession>>;
+
+function authorizeAccountRequest(
+  request: Request,
+  deps: AccountUpdateDeps,
+  messages: { unset: string; signIn: string; origin: string },
+): { ok: true; session: AccountSession } | { ok: false; response: Response } {
+  if (!resolveSessionSecret(deps)) {
+    return { ok: false, response: jsonResponse(503, { ok: false, error: messages.unset }) };
+  }
+  const session = getSession(request, deps);
+  if (!session) {
+    return { ok: false, response: jsonResponse(401, { ok: false, error: messages.signIn }) };
+  }
+  const baseUrl = resolveAuthBaseUrl(request, deps.baseUrl);
+  if (!baseUrl) {
+    return { ok: false, response: jsonResponse(503, { ok: false, error: messages.unset }) };
+  }
+  if (!hasSameOrigin(request, baseUrl)) {
+    return { ok: false, response: jsonResponse(403, { ok: false, error: messages.origin }) };
+  }
+  return { ok: true, session };
+}
+
 function idFromRequest(request: Request): string {
   try {
     const parts = new URL(request.url).pathname.split('/').filter(Boolean);
@@ -33,6 +57,10 @@ function methodNotAllowed(): Response {
   return jsonResponse(405, { ok: false, error: 'Use PUT to update a submission.' }, { allow: 'PUT' });
 }
 
+function deleteMethodNotAllowed(): Response {
+  return jsonResponse(405, { ok: false, error: 'Use DELETE to withdraw a submission.' }, { allow: 'DELETE' });
+}
+
 function notFound(): Response {
   return jsonResponse(404, { ok: false, error: 'Submission not found.' });
 }
@@ -41,6 +69,27 @@ function approvedError(): Response {
   return jsonResponse(409, {
     ok: false,
     error: 'This theme is already approved and cannot be changed. Send a new theme instead.',
+  });
+}
+
+function withdrawApprovedError(): Response {
+  return jsonResponse(409, {
+    ok: false,
+    error: 'This theme is already approved and is public. It cannot be withdrawn.',
+  });
+}
+
+function withdrawNotPendingError(): Response {
+  return jsonResponse(409, {
+    ok: false,
+    error: 'Only pending submissions can be withdrawn.',
+  });
+}
+
+function withdrawStorageError(): Response {
+  return jsonResponse(502, {
+    ok: false,
+    error: 'The submission could not be withdrawn right now. Try again in a moment.',
   });
 }
 
@@ -71,26 +120,13 @@ function readMetaSafe(store: ThemeStore, id: string): Promise<StoredThemeMeta | 
 export async function handleUpdate(request: Request, deps: AccountUpdateDeps = {}): Promise<Response> {
   if (request.method !== 'PUT') return methodNotAllowed();
 
-  if (!resolveSessionSecret(deps)) {
-    return jsonResponse(503, {
-      ok: false,
-      error: 'Uploads are not set up on this server yet. Nothing was sent.',
-    });
-  }
-  const session = getSession(request, deps);
-  if (!session) {
-    return jsonResponse(401, { ok: false, error: 'Sign in with GitHub to update a theme.' });
-  }
-  const baseUrl = resolveAuthBaseUrl(request, deps.baseUrl);
-  if (!baseUrl) {
-    return jsonResponse(503, {
-      ok: false,
-      error: 'Uploads are not set up on this server yet. Nothing was sent.',
-    });
-  }
-  if (!hasSameOrigin(request, baseUrl)) {
-    return jsonResponse(403, { ok: false, error: 'Update must come from this site.' });
-  }
+  const auth = authorizeAccountRequest(request, deps, {
+    unset: 'Uploads are not set up on this server yet. Nothing was sent.',
+    signIn: 'Sign in with GitHub to update a theme.',
+    origin: 'Update must come from this site.',
+  });
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const id = idFromRequest(request);
   if (!isSubmissionId(id)) return notFound();
@@ -165,4 +201,72 @@ export async function handleUpdate(request: Request, deps: AccountUpdateDeps = {
 
 export async function PUT(request: Request, deps: AccountUpdateDeps = {}): Promise<Response> {
   return handleUpdate(request, deps);
+}
+
+/**
+ * Withdraw (delete) an owned submission while it is still pending.
+ * Removes the meta and theme file from the store, which frees the pending quota.
+ */
+export async function handleWithdraw(
+  request: Request,
+  deps: AccountUpdateDeps = {},
+): Promise<Response> {
+  if (request.method !== 'DELETE') return deleteMethodNotAllowed();
+
+  const auth = authorizeAccountRequest(request, deps, {
+    unset: 'Uploads are not set up on this server yet. Nothing was changed.',
+    signIn: 'Sign in with GitHub to withdraw a theme.',
+    origin: 'Withdraw must come from this site.',
+  });
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
+
+  const id = idFromRequest(request);
+  if (!isSubmissionId(id)) return notFound();
+
+  const store = resolveThemeStore(deps);
+  if (!store) {
+    return jsonResponse(503, {
+      ok: false,
+      error: 'Uploads are not set up on this server yet. Nothing was changed.',
+    });
+  }
+
+  let existing: StoredThemeMeta | null;
+  try {
+    existing = await readMetaSafe(store, id);
+  } catch (error) {
+    console.error('[account/withdraw] read failed:', storageErrorMessage(error));
+    return withdrawStorageError();
+  }
+  // Another account, an unknown id and an old unowned record all get the same 404.
+  if (!existing || existing.owner?.id !== session.uid) return notFound();
+  if (existing.status === 'approved') return withdrawApprovedError();
+  if (existing.status !== 'pending') return withdrawNotPendingError();
+
+  // Read the meta again right before deleting to narrow the window for a
+  // reviewer approval. The read and the delete are not atomic, so an approval
+  // that lands in between can still be removed.
+  let latest: StoredThemeMeta | null;
+  try {
+    latest = await readMetaSafe(store, id);
+  } catch (error) {
+    console.error('[account/withdraw] fresh read failed:', storageErrorMessage(error));
+    return withdrawStorageError();
+  }
+  if (!latest || latest.owner?.id !== session.uid) return notFound();
+  if (latest.status === 'approved') return withdrawApprovedError();
+  if (latest.status !== 'pending') return withdrawNotPendingError();
+
+  try {
+    await store.deleteSubmission(latest.id, latest.filePath);
+    return jsonResponse(200, { ok: true, id: latest.id });
+  } catch (error) {
+    console.error('[account/withdraw] storage failed:', storageErrorMessage(error));
+    return withdrawStorageError();
+  }
+}
+
+export async function DELETE(request: Request, deps: AccountUpdateDeps = {}): Promise<Response> {
+  return handleWithdraw(request, deps);
 }

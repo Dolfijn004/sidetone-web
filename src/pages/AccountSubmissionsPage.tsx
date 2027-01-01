@@ -9,6 +9,7 @@ import {
   SUBMISSION_TABS,
   defaultSubmissionTab,
   fetchAccountSubmissions,
+  removeAccountSubmission,
   replaceAccountSubmission,
   shouldRedirectToSignIn,
   submissionCounts,
@@ -210,6 +211,11 @@ export default function AccountSubmissionsPage({
     setUpdatedId(updated.id);
   };
 
+  const handleWithdrawn = (id: string) => {
+    setItems((current) => (current ? removeAccountSubmission(current, id) : current));
+    setUpdatedId((current) => (current === id ? null : current));
+  };
+
   return (
     <SubmissionsShell>
       <div className="subs-tabs" role="tablist" aria-label="Submission status">
@@ -261,6 +267,7 @@ export default function AccountSubmissionsPage({
                 maker={user.login}
                 justUpdated={updatedId === item.id}
                 onUpdated={handleUpdated}
+                onWithdrawn={handleWithdrawn}
               />
             ))}
           </div>

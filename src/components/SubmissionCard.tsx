@@ -1,13 +1,16 @@
 import { useState, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AccountApiError,
   formatFileSize,
   formatSubmissionDate,
+  withdrawSubmission,
   type AccountSubmission,
 } from '../lib/account';
 import { downloadOwnFile } from '../lib/accountDownload';
 import { loginUrl } from '../lib/auth';
 import SubmissionUpdateForm from './SubmissionUpdateForm';
+import WithdrawDialog from './WithdrawDialog';
 import { ClockIcon, MessageIcon } from './icons';
 
 const STATUS_LABEL: Record<AccountSubmission['status'], string> = {
@@ -24,6 +27,7 @@ type SubmissionCardProps = {
   maker: string;
   justUpdated?: boolean;
   onUpdated?: (updated: AccountSubmission) => void;
+  onWithdrawn?: (id: string) => void;
 };
 
 /** One own submission: name, status, file details, download, feedback and update form. */
@@ -32,9 +36,14 @@ export default function SubmissionCard({
   maker,
   justUpdated = false,
   onUpdated,
+  onWithdrawn,
 }: SubmissionCardProps) {
   const [downloadState, setDownloadState] = useState<DownloadState>('idle');
   const [editing, setEditing] = useState(false);
+  const [confirmingWithdraw, setConfirmingWithdraw] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [withdrawError, setWithdrawError] = useState('');
+  const [withdrawSessionExpired, setWithdrawSessionExpired] = useState(false);
   const size = formatFileSize(item.fileSize);
   const metaParts = [`Submitted ${formatSubmissionDate(item.uploadedAt)}`];
   if (item.fileName) metaParts.push(item.fileName);
@@ -97,6 +106,19 @@ export default function SubmissionCard({
               {editing ? 'Close' : 'Send a new version'}
             </button>
           )}
+          {item.status === 'pending' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setWithdrawError('');
+                setWithdrawSessionExpired(false);
+                setConfirmingWithdraw(true);
+              }}
+            >
+              Withdraw
+            </button>
+          )}
           {item.status === 'approved' && item.galleryUrl && (
             <Link className="btn btn-secondary btn-sm" to={item.galleryUrl}>
               View in gallery
@@ -153,6 +175,40 @@ export default function SubmissionCard({
           onUpdated={(updated) => {
             setEditing(false);
             onUpdated?.(updated);
+          }}
+        />
+      )}
+
+      {confirmingWithdraw && item.status === 'pending' && (
+        <WithdrawDialog
+          themeName={item.themeName}
+          submitting={withdrawing}
+          error={withdrawError}
+          sessionExpired={withdrawSessionExpired}
+          onCancel={() => setConfirmingWithdraw(false)}
+          onConfirm={() => {
+            if (withdrawing) return;
+            setWithdrawing(true);
+            setWithdrawError('');
+            setWithdrawSessionExpired(false);
+            void withdrawSubmission(item.id)
+              .then(() => {
+                setConfirmingWithdraw(false);
+                onWithdrawn?.(item.id);
+              })
+              .catch((error: unknown) => {
+                if (error instanceof AccountApiError && error.status === 401) {
+                  setWithdrawSessionExpired(true);
+                  setWithdrawError('Your session expired. Sign in again to withdraw this theme.');
+                } else {
+                  setWithdrawError(
+                    error instanceof Error && error.message
+                      ? error.message
+                      : 'The submission could not be withdrawn. Try again in a moment.',
+                  );
+                }
+              })
+              .finally(() => setWithdrawing(false));
           }}
         />
       )}
